@@ -173,6 +173,27 @@ function AskAIBox({ onUploadDocuments, onAddDocuments, onOpenDocuments, onAskAi,
   }, [stopTyping]);
 
   useEffect(() => {
+    if (!socket || !isConnected) return;
+
+    const handleAiError = (payload) => {
+      if (!payload || !payload.error) return;
+      if (payload.groupId && payload.groupId !== activeGroupId) return;
+      if (payload.error.code === 'PROMPT_TOO_LARGE') {
+        toast.error(
+          "The AI request exceeded the model's context limit. If the issue persists, try asking a more specific question or reducing attached document context."
+        );
+      }
+    };
+
+    socket.off('ai:error', handleAiError);
+    socket.on('ai:error', handleAiError);
+
+    return () => {
+      socket.off('ai:error', handleAiError);
+    };
+  }, [socket, isConnected, activeGroupId]);
+
+  useEffect(() => {
     if (plusOpen) {
       setTimeout(() => {
         firstMenuItemRef.current?.focus();

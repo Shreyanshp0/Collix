@@ -55,6 +55,8 @@ function GroupChatPage() {
       }
     } catch (err) {
       console.error('AI Q&A Error:', err);
+      const code = err.response?.data?.error?.code || err.code;
+      const status = err.response?.status;
       if (err.response?.data?.code === 'CAPABILITY_DENIED') {
         const errorData = err.response.data;
         appendMessage({
@@ -65,6 +67,10 @@ function GroupChatPage() {
           createdAt: new Date().toISOString(),
           capabilityDeniedData: errorData,
         });
+      } else if (code === 'PROMPT_TOO_LARGE' || status === 413) {
+        toast.error(
+          "The AI request exceeded the model's context limit. If the issue persists, try asking a more specific question or reducing attached document context."
+        );
       } else {
         const message = err.response?.data?.message || err.message || 'Failed to process AI question';
         toast.error(message);

@@ -1,10 +1,7 @@
-import ragRetriever from './retriever.js';
-import promptBuilder from './promptBuilder.js';
-import llmProvider from '../../providers/llm/index.js';
 import messageService from '../message.services.js';
 import Group from '../../models/Group.js';
 import { toMessageDto } from '../../mappers/message.mapper.js';
-import { ValidationError, WorkspacePolicyViolation } from '../../utils/AppError.js';
+import { DependencyError, ValidationError, WorkspacePolicyViolation } from '../../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../../utils/logger.js';
 import { AI_CONFIG } from '../../config/ai.config.js';
 import { getIO } from '../../socket/index.js';
@@ -13,22 +10,44 @@ import capabilityDetector from '../ai/capabilityDetector.service.js';
 import workspacePolicyEngine from '../ai/workspacePolicyEngine.service.js';
 import responsePolicy from '../ai/responsePolicy.service.js';
 
-/**
- * AI Orchestrator Service
- * Responsible for orchestrating AI chat requests:
- * - Security & Group membership validation
- * - Backend AI capability authorization & Workspace Policy Engine check BEFORE LLM/RAG
- * - Semantic retrieval & Short-term conversation history memory
- * - Provider-agnostic prompt generation with versioning
- * - Normalized LLM invocation (Groq / multi-provider)
- * - Defense-in-depth response policy validation
- * - AI message persistence & Citation mapping
- * - Real-time Socket.IO streaming event dispatches
- */
+const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
+
+async function parseSseStream(response, onEvent) {
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	let finalData = null;
+
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+
+		const frames = buffer.split('\n\n');
+		buffer = frames.pop() || '';
+
+		for (const frame of frames) {
+			let eventName = 'message';
+			let dataStr = '';
+			for (const line of frame.split('\n')) {
+				if (line.startsWith('event:')) eventName = line.slice(6).trim();
+				else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+			}
+			if (!dataStr) continue;
+			const payload = JSON.parse(dataStr);
+
+			if (eventName === 'thinking') onEvent('ai:thinking', payload);
+			else if (eventName === 'delta') onEvent('ai:delta', payload);
+			else if (eventName === 'complete') finalData = payload;
+			else if (eventName === 'error') throw new DependencyError(payload.message || 'AI streaming failed');
+		}
+	}
+
+	if (!finalData) throw new DependencyError('AI stream ended without completion payload');
+	return finalData;
+}
+
 export function createAiOrchestrator({
-	retriever = ragRetriever,
-	prompter = promptBuilder,
-	llm = llmProvider,
 	messages = messageService,
 	detector = capabilityDetector,
 	policyEngine = workspacePolicyEngine,
@@ -50,17 +69,14 @@ export function createAiOrchestrator({
 			}
 		}
 
-		// 1. Security & Validation
 		if (!groupId) throw new ValidationError('Group ID is required');
 		if (!question || typeof question !== 'string' || !question.trim()) {
 			throw new ValidationError('Question content is required');
 		}
 		if (!userId) throw new ValidationError('Authenticated user ID is required');
 
-		// Validate group membership before processing
 		await messages.requireMembership(groupId, userId);
 
-		// 2. Fetch Group details for workspace AI configuration & prompt template
 		const group = await Group.findById(groupId)
 			.select('name aiConfiguration promptTemplate')
 			.populate('promptTemplate')
@@ -68,7 +84,7 @@ export function createAiOrchestrator({
 		const groupName = group?.name || '';
 		const workspacePrompt = group?.promptTemplate?.compiledPrompt || '';
 
-		// 3. BACKEND POLICY AUTHORIZATION CHECK (EXECUTIVE RULE: BEFORE RAG RETRIEVAL & BEFORE GROQ)
+		// Backend capability & workspace policy check before calling Python RAG service
 		const intentResult = detector.detectIntent(question.trim());
 		const authResult = policyEngine.authorizeRequest({
 			userId,
@@ -100,115 +116,81 @@ export function createAiOrchestrator({
 			throw policyViolationErr;
 		}
 
-		// Apply capability max token limit if specified
 		const mergedOptions = {
 			...options,
 			maxTokens: authResult.maxTokens || options.maxTokens || AI_CONFIG.maxTokens,
 		};
 
 		try {
-			// Notify socket/listener of thinking start
-			emitEvent('ai:thinking', { phase: 'retrieving_context', groupId });
-
-			// 4. Separate Retrieval Calls
-			// a) Semantic Retrieval (Documents & past vector messages)
-			const semanticResult = await retriever.retrieveSemanticContext({
-				query: question.trim(),
-				groupId,
-				options: mergedOptions,
-			});
-
-			// b) Short-term Conversation Memory Retrieval (Last N messages from MongoDB)
 			const recentLimit = mergedOptions.recentMessagesLimit || AI_CONFIG.retrieval.recentMessagesLimit;
 			const recentMessages = await messages.getRecentConversation({ groupId, limit: recentLimit });
 
-			// 5. Provider-Agnostic Prompt Construction
-			const { systemPrompt, userPrompt, promptVersion } = prompter.buildPrompt({
+			const payload = {
+				groupId: groupId.toString(),
 				question: question.trim(),
-				retrievedContext: semanticResult.chunks,
-				recentMessages,
 				groupName,
 				workspacePrompt,
-				assistantName: mergedOptions.assistantName || AI_CONFIG.identity.displayName,
+				recentMessages: recentMessages.map((m) => ({
+					senderName: m.sender?.name || m.sender?.username || (m.type === 'ai' ? 'Collix AI' : 'User'),
+					type: m.type,
+					message: m.message || '',
+				})),
+				stream: Boolean(mergedOptions.stream),
+				options: mergedOptions,
+			};
+
+			const resp = await fetch(`${AI_SERVICE_URL}/ask`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(payload),
+				signal: AbortSignal.timeout(AI_CONFIG.timeoutMs),
 			});
 
-			emitEvent('ai:thinking', { phase: 'generating_response', groupId });
-
-			// 6. LLM Invocation with Normalization
-			let llmResponse;
-			const tools = mergedOptions.tools || []; // Extension point for future tool calling
-
-			if (mergedOptions.stream) {
-				llmResponse = await llm.generateStream({
-					prompt: userPrompt,
-					systemPrompt,
-					onToken: (delta) => emitEvent('ai:delta', { delta, groupId }),
-					options: mergedOptions,
-					tools,
-				});
-			} else {
-				llmResponse = await llm.generate({
-					prompt: userPrompt,
-					systemPrompt,
-					options: mergedOptions,
-					tools,
-				});
+			if (!resp.ok) {
+				const errText = await resp.text();
+				throw new DependencyError(`AI service error (${resp.status}): ${errText}`);
 			}
 
-			// 7. Post-LLM Defense-In-Depth Response Validation Scan
+			const aiResult = payload.stream
+				? await parseSseStream(resp, (ev, data) => emitEvent(ev, { ...data, groupId }))
+				: await resp.json();
+
+			let answerText = aiResult.answer || '';
 			const responseCheck = responsePolicyScanner.validateResponse({
-				responseText: llmResponse.text,
+				responseText: answerText,
 				aiConfiguration: group?.aiConfiguration,
 			});
-
 			if (responseCheck.violatesPolicy) {
-				llmResponse.text = responseCheck.sanitizedResponse;
+				answerText = responseCheck.sanitizedResponse;
 			}
 
 			const processingTime = Date.now() - startTime;
+			const confidence = aiResult.confidence || { level: 'LOW', score: 0 };
+			const sources = aiResult.sources || [];
+			const trimmed = Boolean(aiResult.contextTrimmed) || (aiResult.retryAttempts || 0) > 0;
 
-			// Calculate multi-signal confidence based on top-3 average vector similarity of passing chunks
-			const passingCitations = (semanticResult.citations || []).filter(
-				(c) => typeof c.similarityScore === 'number' && c.similarityScore >= 0.5,
-			);
-			const topScores = passingCitations
-				.map((c) => c.similarityScore)
-				.slice(0, 3);
-
-			let confidenceLevel = 'LOW';
-			let confidenceScore = 0;
-			if (semanticResult.passingCount > 0 && topScores.length > 0) {
-				const avgScore = topScores.reduce((sum, s) => sum + s, 0) / topScores.length;
-				confidenceScore = Math.round(avgScore * 100) / 100;
-				if (avgScore >= 0.75) confidenceLevel = 'HIGH';
-				else if (avgScore >= 0.68) confidenceLevel = 'MEDIUM';
-				else confidenceLevel = 'LOW';
-			}
-
-			const confidence = {
-				level: confidenceLevel,
-				score: confidenceScore,
-			};
-
-			// 8. Structured AI Metadata with Clean Citations & Prompt Versioning
 			const aiMetadata = {
-				provider: llmResponse.provider || mergedOptions.provider || AI_CONFIG.provider,
-				model: llmResponse.model || mergedOptions.model || AI_CONFIG.model,
+				provider: aiResult.provider || 'groq',
+				model: aiResult.model || mergedOptions.model || AI_CONFIG.model,
 				displayName: mergedOptions.assistantName || AI_CONFIG.identity.displayName || 'Collix AI',
-				promptVersion,
+				promptVersion: aiResult.promptVersion || AI_CONFIG.promptVersion,
 				confidence,
-				citations: semanticResult.citations,
-				sources: semanticResult.citations,
+				citations: sources,
+				sources,
 				ai: true,
 				processingTime,
-				usage: llmResponse.usage || null,
+				retryAttempts: aiResult.retryAttempts || 0,
+				contextTrimmed: trimmed,
+				trimmedNote: trimmed
+					? 'For this response, recent conversation and top document excerpts were prioritized to stay within context limits.'
+					: null,
+				usage: aiResult.usage || {},
 			};
 
-			// 9. Persist AI Message to MongoDB
 			const savedMessage = await messages.createMessage({
 				groupId,
 				senderId: null,
-				message: llmResponse.text,
+				message: answerText,
 				type: 'ai',
 				aiMetadata,
 			});
@@ -224,37 +206,38 @@ export function createAiOrchestrator({
 				},
 			});
 
-			// 10. Broadcast Realtime Socket Events & Notifications
 			const io = getIO();
-			if (io) {
-				io.to(groupId).emit('new-message', messageDto);
-			}
+			if (io) io.to(groupId).emit('new-message', messageDto);
 
-			emitEvent('ai:complete', {
-				message: messageDto,
-				answer: llmResponse.text,
-				confidence,
-				sources: semanticResult.citations,
-				aiMetadata,
-			});
-
-			eventBus.emit('AI_RESPONSE_READY', {
+			eventBus.publish('AI_RESPONSE_READY', {
 				groupId,
 				askedBy: userId,
 				messageId: savedMessage._id.toString(),
-				text: llmResponse.text,
+			});
+			emitEvent('new-message', messageDto);
+			emitEvent('ai:complete', {
+				message: messageDto,
+				answer: answerText,
+				confidence,
+				sources,
+				aiMetadata,
+				groupId,
 			});
 
 			return {
 				message: messageDto,
-				answer: llmResponse.text,
+				answer: answerText,
 				confidence,
-				sources: semanticResult.citations,
+				sources,
 				aiMetadata,
 			};
 		} catch (err) {
 			logger.error('Error during AI orchestration processing:', { error: err, groupId, userId });
-			emitEvent('ai:error', { message: err.message });
+			emitEvent('ai:error', {
+				error: { code: err.code || 'AI_ORCHESTRATION_ERROR', message: err.message },
+				message: err.message,
+				groupId,
+			});
 			throw err;
 		}
 	}
