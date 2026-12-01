@@ -19,6 +19,7 @@
     "express": "^4.21.2",
     "groq-sdk": "^1.5.0",
     "imagekit": "^6.0.0",
+    "js-tiktoken": "^1.0.21",
     "jsonwebtoken": "^9.0.2",
     "mammoth": "^1.12.0",
     "mongoose": "^8.9.5",

@@ -63,6 +63,12 @@ export class DependencyError extends AppError {
 	}
 }
 
+export class PromptTooLargeError extends AppError {
+	constructor(message = 'The request exceeded the model context limit.', details) {
+		super(message, { statusCode: 413, code: 'PROMPT_TOO_LARGE', details });
+	}
+}
+
 export class NotImplementedError extends AppError {
 	constructor(feature = 'This operation') {
 		super(`${feature} is not implemented`, { statusCode: 501, code: 'NOT_IMPLEMENTED' });

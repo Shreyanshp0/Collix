@@ -1,10 +1,12 @@
 import ragRetriever from './retriever.js';
 import promptBuilder from './promptBuilder.js';
+import promptBudgetManager from './promptBudgetManager.js';
 import llmProvider from '../../providers/llm/index.js';
+import { isPromptTooLargeError } from '../../providers/llm/groq.provider.js';
 import messageService from '../message.services.js';
 import Group from '../../models/Group.js';
 import { toMessageDto } from '../../mappers/message.mapper.js';
-import { ValidationError } from '../../utils/AppError.js';
+import { PromptTooLargeError, ValidationError } from '../../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../../utils/logger.js';
 import { AI_CONFIG } from '../../config/ai.config.js';
 import { getIO } from '../../socket/index.js';
@@ -81,37 +83,86 @@ export function createAiOrchestrator({
 			const recentLimit = options.recentMessagesLimit || AI_CONFIG.retrieval.recentMessagesLimit;
 			const recentMessages = await messages.getRecentConversation({ groupId, limit: recentLimit });
 
-			// 4. Provider-Agnostic Prompt Construction
-			const { systemPrompt, userPrompt, promptVersion } = prompter.buildPrompt({
+			// 4. Provider-Agnostic Prompt Construction & Budgeting
+			const targetModel = options.model || AI_CONFIG.model;
+			let builtPrompt = prompter.buildPrompt({
 				question: question.trim(),
 				retrievedContext: semanticResult.chunks,
 				recentMessages,
 				groupName,
 				workspacePrompt,
-				assistantName: options.assistantName || AI_CONFIG.identity.displayName,
+				modelName: targetModel,
+			});
+
+			promptBudgetManager.logPromptStatistics(builtPrompt.tokenBreakdown, {
+				modelName: targetModel,
+				maxPromptTokens: builtPrompt.modelLimits.maxPromptTokens,
 			});
 
 			emitEvent('ai:thinking', { phase: 'generating_response', groupId });
 
-			// 5. LLM Invocation with Normalization
+			// 5. LLM Invocation with Single Automatic Retry on Prompt Size Limit
 			let llmResponse;
-			const tools = options.tools || []; // Extension point for future tool calling
+			const tools = options.tools || [];
+			let retryAttempts = 0;
 
-			if (options.stream) {
-				llmResponse = await llm.generateStream({
-					prompt: userPrompt,
-					systemPrompt,
-					onToken: (delta) => emitEvent('ai:delta', { delta, groupId }),
-					options,
-					tools,
-				});
-			} else {
-				llmResponse = await llm.generate({
-					prompt: userPrompt,
-					systemPrompt,
-					options,
-					tools,
-				});
+			try {
+				if (options.stream) {
+					llmResponse = await llm.generateStream({
+						prompt: builtPrompt.userPrompt,
+						systemPrompt: builtPrompt.systemPrompt,
+						onToken: (delta) => emitEvent('ai:delta', { delta, groupId }),
+						options,
+						tools,
+					});
+				} else {
+					llmResponse = await llm.generate({
+						prompt: builtPrompt.userPrompt,
+						systemPrompt: builtPrompt.systemPrompt,
+						options,
+						tools,
+					});
+				}
+			} catch (firstErr) {
+				if (isPromptTooLargeError(firstErr)) {
+					retryAttempts += 1;
+					logger.warn('Prompt exceeded model limits. Attempting single automatic retry with reduced context...', {
+						groupId,
+						error: firstErr.message,
+					});
+
+					// Calculate aggressive reduction (cut chunks by half, keep last 3 messages)
+					const reducedChunks = semanticResult.chunks.slice(0, 2);
+					const reducedMessages = recentMessages.slice(-3);
+
+					builtPrompt = prompter.buildPrompt({
+						question: question.trim(),
+						retrievedContext: reducedChunks,
+						recentMessages: reducedMessages,
+						groupName,
+						workspacePrompt,
+						modelName: targetModel,
+					});
+
+					if (options.stream) {
+						llmResponse = await llm.generateStream({
+							prompt: builtPrompt.userPrompt,
+							systemPrompt: builtPrompt.systemPrompt,
+							onToken: (delta) => emitEvent('ai:delta', { delta, groupId }),
+							options,
+							tools,
+						});
+					} else {
+						llmResponse = await llm.generate({
+							prompt: builtPrompt.userPrompt,
+							systemPrompt: builtPrompt.systemPrompt,
+							options,
+							tools,
+						});
+					}
+				} else {
+					throw firstErr;
+				}
 			}
 
 			const processingTime = Date.now() - startTime;
@@ -139,18 +190,24 @@ export function createAiOrchestrator({
 				score: confidenceScore,
 			};
 
-			// 6. Structured AI Metadata with Clean Citations & Prompt Versioning
+			// 6. Structured AI Metadata with Clean Citations & Execution Metrics
 			const aiMetadata = {
 				provider: llmResponse.provider || options.provider || AI_CONFIG.provider,
 				model: llmResponse.model || options.model || AI_CONFIG.model,
 				displayName: options.assistantName || AI_CONFIG.identity.displayName || 'Nexus AI',
-				promptVersion,
+				promptVersion: builtPrompt.promptVersion,
 				confidence,
 				citations: semanticResult.citations,
 				sources: semanticResult.citations,
 				ai: true,
 				processingTime,
-				usage: llmResponse.usage || null,
+				retryAttempts,
+				contextTrimmed: builtPrompt.wasTrimmed || retryAttempts > 0,
+				trimmedNote: builtPrompt.wasTrimmed || retryAttempts > 0
+					? 'For this response, recent conversation and top document excerpts were prioritized to stay within context limits.'
+					: null,
+				tokenBreakdown: builtPrompt.tokenBreakdown,
+				usage: llmResponse.usage || { totalTokens: builtPrompt.tokenBreakdown.totalEstimated },
 			};
 
 			// 7. Persist AI Message to MongoDB

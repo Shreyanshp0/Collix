@@ -55,8 +55,16 @@ function GroupChatPage() {
       }
     } catch (err) {
       console.error('AI Q&A Error:', err);
-      const message = err.response?.data?.message || err.message || 'Failed to process AI question';
-      toast.error(message);
+      const code = err.response?.data?.error?.code || err.code;
+      const status = err.response?.status;
+      if (code === 'PROMPT_TOO_LARGE' || status === 413) {
+        toast.error(
+          "The AI request exceeded the model's context limit. If the issue persists, try asking a more specific question or reducing attached document context."
+        );
+      } else {
+        const message = err.response?.data?.message || err.message || 'Failed to process AI question';
+        toast.error(message);
+      }
     } finally {
       setAiLoading(false);
     }

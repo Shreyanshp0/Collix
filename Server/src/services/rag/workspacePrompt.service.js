@@ -61,13 +61,20 @@ export function compileBehaviorToPrompt(behavior = {}, capabilities = {}, metada
 	return lines.join('\n');
 }
 
+const promptMemoryCache = new Map();
+
 export async function getOrCreateWorkspacePrompt(aiConfig = {}, logger = defaultLogger) {
 	const fingerprint = computeFingerprint(aiConfig);
+
+	if (promptMemoryCache.has(fingerprint)) {
+		return promptMemoryCache.get(fingerprint);
+	}
 
 	const existingTemplate = await PromptTemplate.findOne({ fingerprint });
 	if (existingTemplate) {
 		existingTemplate.usageCount += 1;
-		await existingTemplate.save();
+		void existingTemplate.save().catch(() => {});
+		promptMemoryCache.set(fingerprint, existingTemplate);
 		logger.info('PromptTemplate cache hit!', { fingerprint, usageCount: existingTemplate.usageCount });
 		return existingTemplate;
 	}
@@ -140,6 +147,7 @@ JSON SCHEMA:
 		usageCount: 1,
 	});
 
+	promptMemoryCache.set(fingerprint, newTemplate);
 	logger.info('PromptTemplate generated and saved successfully', { id: newTemplate._id, fingerprint });
 	return newTemplate;
 }

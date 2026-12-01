@@ -1,7 +1,21 @@
 import Groq from 'groq-sdk';
-import { DependencyError, ValidationError } from '../../utils/AppError.js';
+import { DependencyError, PromptTooLargeError, ValidationError } from '../../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../../utils/logger.js';
 import { AI_CONFIG } from '../../config/ai.config.js';
+
+export function isPromptTooLargeError(error) {
+	if (!error) return false;
+	if (error instanceof PromptTooLargeError) return true;
+	if (error.statusCode === 413 || error.status === 413 || error.code === 'PROMPT_TOO_LARGE') return true;
+	const msg = (error.message || '').toLowerCase();
+	return (
+		msg.includes('413') ||
+		msg.includes('request too large') ||
+		msg.includes('context limit') ||
+		msg.includes('reduce your input') ||
+		msg.includes('maximum context length')
+	);
+}
 
 export function createGroqProvider({ apiKey = process.env.GROQ_API_KEY || process.env.GROQ_API, logger = defaultLogger } = {}) {
 	assertLogger(logger);
@@ -63,6 +77,9 @@ export function createGroqProvider({ apiKey = process.env.GROQ_API_KEY || proces
 			};
 		} catch (error) {
 			logger.error('Groq LLM generation failed', { error: error.message || error });
+			if (isPromptTooLargeError(error)) {
+				throw new PromptTooLargeError(error.message || 'The request exceeded the model context limit.', { originalError: error.message });
+			}
 			throw new DependencyError(`Groq LLM service failed: ${error.message || 'Unknown error'}`);
 		}
 	}
@@ -122,6 +139,9 @@ export function createGroqProvider({ apiKey = process.env.GROQ_API_KEY || proces
 			};
 		} catch (error) {
 			logger.error('Groq LLM streaming failed', { error: error.message || error });
+			if (isPromptTooLargeError(error)) {
+				throw new PromptTooLargeError(error.message || 'The request exceeded the model context limit.', { originalError: error.message });
+			}
 			throw new DependencyError(`Groq LLM streaming failed: ${error.message || 'Unknown error'}`);
 		}
 	}
