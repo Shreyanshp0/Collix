@@ -1,39 +1,50 @@
-import ragRetriever from './retriever.js';
-import promptBuilder from './promptBuilder.js';
-import promptBudgetManager from './promptBudgetManager.js';
-import llmProvider from '../../providers/llm/index.js';
-import { isPromptTooLargeError } from '../../providers/llm/groq.provider.js';
 import messageService from '../message.services.js';
 import Group from '../../models/Group.js';
 import { toMessageDto } from '../../mappers/message.mapper.js';
-import { PromptTooLargeError, ValidationError } from '../../utils/AppError.js';
+import { DependencyError, ValidationError } from '../../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../../utils/logger.js';
 import { AI_CONFIG } from '../../config/ai.config.js';
 import { getIO } from '../../socket/index.js';
 import eventBus from '../eventBus.service.js';
 
-/**
- * AI Orchestrator Service
- * Responsible for orchestrating AI chat requests:
- * - Security & Group membership validation
- * - Semantic retrieval & Short-term conversation history memory
- * - Provider-agnostic prompt generation with versioning
- * - Normalized LLM invocation (Groq / multi-provider)
- * - AI message persistence & Citation mapping
- * - Real-time Socket.IO streaming event dispatches
- * 
- * Future Capability Extension Points:
- * - Multi-model routing (via options.provider / options.model)
- * - Tool/function calling (via options.tools & llmResponse.toolCalls)
- * - Multiple AI assistants (via options.assistantId / options.assistantConfig)
- * - Cross-group AI memory (via options.crossGroupMemory)
- * - Multimodal input / Image understanding (via options.attachments)
- * - Agent workflow execution (via options.agentWorkflow)
- */
+const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
+
+async function parseSseStream(response, onEvent) {
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	let finalData = null;
+
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+
+		const frames = buffer.split('\n\n');
+		buffer = frames.pop() || '';
+
+		for (const frame of frames) {
+			let eventName = 'message';
+			let dataStr = '';
+			for (const line of frame.split('\n')) {
+				if (line.startsWith('event:')) eventName = line.slice(6).trim();
+				else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+			}
+			if (!dataStr) continue;
+			const payload = JSON.parse(dataStr);
+
+			if (eventName === 'thinking') onEvent('ai:thinking', payload);
+			else if (eventName === 'delta') onEvent('ai:delta', payload);
+			else if (eventName === 'complete') finalData = payload;
+			else if (eventName === 'error') throw new DependencyError(payload.message || 'AI streaming failed');
+		}
+	}
+
+	if (!finalData) throw new DependencyError('AI stream ended without completion payload');
+	return finalData;
+}
+
 export function createAiOrchestrator({
-	retriever = ragRetriever,
-	prompter = promptBuilder,
-	llm = llmProvider,
 	messages = messageService,
 	logger = defaultLogger,
 } = {}) {
@@ -52,169 +63,76 @@ export function createAiOrchestrator({
 			}
 		}
 
-		// 1. Security & Validation
 		if (!groupId) throw new ValidationError('Group ID is required');
 		if (!question || typeof question !== 'string' || !question.trim()) {
 			throw new ValidationError('Question content is required');
 		}
 		if (!userId) throw new ValidationError('Authenticated user ID is required');
 
-		// Validate group membership before retrieval
 		await messages.requireMembership(groupId, userId);
 
 		try {
-			// Notify socket/listener of thinking start
-			emitEvent('ai:thinking', { phase: 'retrieving_context', groupId });
-
-			// 2. Fetch Group details for prompt context & workspace AI settings
-			const group = await Group.findById(groupId).select('name aiConfiguration promptTemplate').populate('promptTemplate').lean();
-			const groupName = group?.name || '';
-			const workspacePrompt = group?.promptTemplate?.compiledPrompt || '';
-
-			// 3. Separate Retrieval Calls
-			// a) Semantic Retrieval (Documents & past vector messages)
-			const semanticResult = await retriever.retrieveSemanticContext({
-				query: question.trim(),
-				groupId,
-				options,
-			});
-
-			// b) Short-term Conversation Memory Retrieval (Last N messages from MongoDB)
+			const group = await Group.findById(groupId).select('name promptTemplate').populate('promptTemplate').lean();
 			const recentLimit = options.recentMessagesLimit || AI_CONFIG.retrieval.recentMessagesLimit;
 			const recentMessages = await messages.getRecentConversation({ groupId, limit: recentLimit });
 
-			// 4. Provider-Agnostic Prompt Construction & Budgeting
-			const targetModel = options.model || AI_CONFIG.model;
-			let builtPrompt = prompter.buildPrompt({
+			const payload = {
+				groupId: groupId.toString(),
 				question: question.trim(),
-				retrievedContext: semanticResult.chunks,
-				recentMessages,
-				groupName,
-				workspacePrompt,
-				modelName: targetModel,
+				groupName: group?.name || '',
+				workspacePrompt: group?.promptTemplate?.compiledPrompt || '',
+				recentMessages: recentMessages.map((m) => ({
+					senderName: m.sender?.name || m.sender?.username || (m.type === 'ai' ? 'Nexus AI' : 'User'),
+					type: m.type,
+					message: m.message || '',
+				})),
+				stream: Boolean(options.stream),
+				options,
+			};
+
+			const resp = await fetch(`${AI_SERVICE_URL}/ask`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(payload),
+				signal: AbortSignal.timeout(AI_CONFIG.timeoutMs),
 			});
 
-			promptBudgetManager.logPromptStatistics(builtPrompt.tokenBreakdown, {
-				modelName: targetModel,
-				maxPromptTokens: builtPrompt.modelLimits.maxPromptTokens,
-			});
-
-			emitEvent('ai:thinking', { phase: 'generating_response', groupId });
-
-			// 5. LLM Invocation with Single Automatic Retry on Prompt Size Limit
-			let llmResponse;
-			const tools = options.tools || [];
-			let retryAttempts = 0;
-
-			try {
-				if (options.stream) {
-					llmResponse = await llm.generateStream({
-						prompt: builtPrompt.userPrompt,
-						systemPrompt: builtPrompt.systemPrompt,
-						onToken: (delta) => emitEvent('ai:delta', { delta, groupId }),
-						options,
-						tools,
-					});
-				} else {
-					llmResponse = await llm.generate({
-						prompt: builtPrompt.userPrompt,
-						systemPrompt: builtPrompt.systemPrompt,
-						options,
-						tools,
-					});
-				}
-			} catch (firstErr) {
-				if (isPromptTooLargeError(firstErr)) {
-					retryAttempts += 1;
-					logger.warn('Prompt exceeded model limits. Attempting single automatic retry with reduced context...', {
-						groupId,
-						error: firstErr.message,
-					});
-
-					// Calculate aggressive reduction (cut chunks by half, keep last 3 messages)
-					const reducedChunks = semanticResult.chunks.slice(0, 2);
-					const reducedMessages = recentMessages.slice(-3);
-
-					builtPrompt = prompter.buildPrompt({
-						question: question.trim(),
-						retrievedContext: reducedChunks,
-						recentMessages: reducedMessages,
-						groupName,
-						workspacePrompt,
-						modelName: targetModel,
-					});
-
-					if (options.stream) {
-						llmResponse = await llm.generateStream({
-							prompt: builtPrompt.userPrompt,
-							systemPrompt: builtPrompt.systemPrompt,
-							onToken: (delta) => emitEvent('ai:delta', { delta, groupId }),
-							options,
-							tools,
-						});
-					} else {
-						llmResponse = await llm.generate({
-							prompt: builtPrompt.userPrompt,
-							systemPrompt: builtPrompt.systemPrompt,
-							options,
-							tools,
-						});
-					}
-				} else {
-					throw firstErr;
-				}
+			if (!resp.ok) {
+				const errText = await resp.text();
+				throw new DependencyError(`AI service error (${resp.status}): ${errText}`);
 			}
+
+			const aiResult = payload.stream
+				? await parseSseStream(resp, (ev, data) => emitEvent(ev, { ...data, groupId }))
+				: await resp.json();
 
 			const processingTime = Date.now() - startTime;
+			const confidence = aiResult.confidence || { level: 'LOW', score: 0 };
+			const sources = aiResult.sources || [];
+			const trimmed = Boolean(aiResult.contextTrimmed) || (aiResult.retryAttempts || 0) > 0;
 
-			// Calculate multi-signal confidence based on top-3 average vector similarity of passing chunks
-			const passingCitations = (semanticResult.citations || []).filter(
-				(c) => typeof c.similarityScore === 'number' && c.similarityScore >= 0.5,
-			);
-			const topScores = passingCitations
-				.map((c) => c.similarityScore)
-				.slice(0, 3);
-
-			let confidenceLevel = 'LOW';
-			let confidenceScore = 0;
-			if (semanticResult.passingCount > 0 && topScores.length > 0) {
-				const avgScore = topScores.reduce((sum, s) => sum + s, 0) / topScores.length;
-				confidenceScore = Math.round(avgScore * 100) / 100;
-				if (avgScore >= 0.75) confidenceLevel = 'HIGH';
-				else if (avgScore >= 0.68) confidenceLevel = 'MEDIUM';
-				else confidenceLevel = 'LOW';
-			}
-
-			const confidence = {
-				level: confidenceLevel,
-				score: confidenceScore,
-			};
-
-			// 6. Structured AI Metadata with Clean Citations & Execution Metrics
 			const aiMetadata = {
-				provider: llmResponse.provider || options.provider || AI_CONFIG.provider,
-				model: llmResponse.model || options.model || AI_CONFIG.model,
+				provider: aiResult.provider || 'groq',
+				model: aiResult.model || options.model || AI_CONFIG.model,
 				displayName: options.assistantName || AI_CONFIG.identity.displayName || 'Nexus AI',
-				promptVersion: builtPrompt.promptVersion,
+				promptVersion: aiResult.promptVersion || AI_CONFIG.promptVersion,
 				confidence,
-				citations: semanticResult.citations,
-				sources: semanticResult.citations,
+				citations: sources,
+				sources,
 				ai: true,
 				processingTime,
-				retryAttempts,
-				contextTrimmed: builtPrompt.wasTrimmed || retryAttempts > 0,
-				trimmedNote: builtPrompt.wasTrimmed || retryAttempts > 0
+				retryAttempts: aiResult.retryAttempts || 0,
+				contextTrimmed: trimmed,
+				trimmedNote: trimmed
 					? 'For this response, recent conversation and top document excerpts were prioritized to stay within context limits.'
 					: null,
-				tokenBreakdown: builtPrompt.tokenBreakdown,
-				usage: llmResponse.usage || { totalTokens: builtPrompt.tokenBreakdown.totalEstimated },
+				usage: aiResult.usage || {},
 			};
 
-			// 7. Persist AI Message to MongoDB
 			const savedMessage = await messages.createMessage({
 				groupId,
 				senderId: null,
-				message: llmResponse.text,
+				message: aiResult.answer,
 				type: 'ai',
 				aiMetadata,
 			});
@@ -230,11 +148,9 @@ export function createAiOrchestrator({
 				},
 			});
 
-			// 8. Broadcast Realtime Socket Events & Notifications
 			const io = getIO();
-			if (io) {
-				io.to(groupId).emit('new-message', messageDto);
-			}
+			if (io) io.to(groupId).emit('new-message', messageDto);
+
 			eventBus.publish('AI_RESPONSE_READY', {
 				groupId,
 				askedBy: userId,
@@ -243,17 +159,17 @@ export function createAiOrchestrator({
 			emitEvent('new-message', messageDto);
 			emitEvent('ai:complete', {
 				message: messageDto,
-				answer: llmResponse.text,
+				answer: aiResult.answer,
 				confidence,
-				sources: semanticResult.citations,
+				sources,
 				groupId,
 			});
 
 			return {
 				message: messageDto,
-				answer: llmResponse.text,
+				answer: aiResult.answer,
 				confidence,
-				sources: semanticResult.citations,
+				sources,
 				aiMetadata,
 			};
 		} catch (error) {

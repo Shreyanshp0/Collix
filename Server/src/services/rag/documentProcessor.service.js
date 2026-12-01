@@ -1,17 +1,12 @@
-import axios from 'axios';
 import Document from '../../models/Document.js';
-import VectorMetadata from '../../models/VectorMetadata.js';
-import documentLoader from './loader.js';
-import { createTextSplitter } from './splitter.js';
-import embeddingsProvider from './providers/embeddings.provider.js';
-import vectorStoreProvider from './providers/vectorStore.provider.js';
-import { createMetadataStore } from './metadataStore.js';
 import queueProvider from './providers/queue.provider.js';
 import { DOCUMENT_PROCESSING_STATUS } from '../../constants/documentStatus.js';
 import defaultLogger, { assertLogger } from '../../utils/logger.js';
 import eventBus from '../eventBus.service.js';
 import { getIO } from '../../socket/index.js';
 import { SOCKET_EVENTS } from '../../utils/socket.utils.js';
+
+const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 function broadcastDocumentStatus({ documentId, groupId, status, metadata = {}, error = null }) {
 	const io = getIO();
@@ -28,31 +23,8 @@ function broadcastDocumentStatus({ documentId, groupId, status, metadata = {}, e
 	}
 }
 
-export function createDocumentProcessor({
-	loader = documentLoader,
-	splitter = createTextSplitter(),
-	embeddings = embeddingsProvider,
-	vectorStore = vectorStoreProvider,
-	metadataStore = createMetadataStore(),
-	queue = queueProvider,
-	logger = defaultLogger,
-} = {}) {
+export function createDocumentProcessor({ queue = queueProvider, logger = defaultLogger } = {}) {
 	assertLogger(logger);
-
-	async function fetchFileContent(storageUrl) {
-		if (!storageUrl) return null;
-		if (typeof storageUrl === 'string' && storageUrl.startsWith('data:')) {
-			const base64Data = storageUrl.split(',')[1] || '';
-			return Buffer.from(base64Data, 'base64');
-		}
-		try {
-			const response = await axios.get(storageUrl, { responseType: 'arraybuffer' });
-			return Buffer.from(response.data);
-		} catch (err) {
-			logger.error('Failed to fetch document content from storage URL', { storageUrl, error: err.message });
-			throw err;
-		}
-	}
 
 	async function processDocument(documentId) {
 		if (!documentId) return null;
@@ -63,24 +35,10 @@ export function createDocumentProcessor({
 			return null;
 		}
 
-		// 1. Idempotency Guard: if already ready & vectorized, exit early
 		if (document.processingStatus === DOCUMENT_PROCESSING_STATUS.READY && document.metadata?.vectorized) {
-			logger.info('Document is already ready and vectorized (idempotent skipped)', { documentId: document._id.toString() });
 			return document;
 		}
 
-		// 2. Retry Cleanup: Remove any old vectors and metadata records if re-processing
-		if (Array.isArray(document.vectorIds) && document.vectorIds.length > 0) {
-			try {
-				await vectorStore.removeVectors(document.vectorIds);
-			} catch (cleanErr) {
-				logger.warn('Error removing old vectors during retry', { error: cleanErr });
-			}
-		}
-		await VectorMetadata.deleteMany({ documentId: document._id });
-		document.vectorIds = [];
-
-		// 3. Update status to 'processing'
 		document.processingStatus = DOCUMENT_PROCESSING_STATUS.PROCESSING;
 		await document.save();
 		broadcastDocumentStatus({
@@ -90,82 +48,42 @@ export function createDocumentProcessor({
 		});
 
 		try {
-			// 4. Load & Extract Text
-			let rawContent = document.content || document.buffer;
-			if (!rawContent && document.storage?.url) {
-				rawContent = await fetchFileContent(document.storage.url);
-			}
+			const rawContent = document.content || document.buffer;
+			const contentBase64 = rawContent ? Buffer.from(rawContent).toString('base64') : null;
 
-			const docForLoader = {
-				name: document.name || document.originalName,
-				mimeType: document.mimeType,
-				content: rawContent,
-			};
-
-
-			const extractedText = await loader.loadDocument(docForLoader);
-			console.log('\n===== Extracted Text Preview =====');
-			console.log(extractedText.substring(0, 1000));
-			console.log('==================================\n');
-
-			// 5. Split Text into Chunks
-			const chunks = splitter.splitText({
-				text: extractedText,
-				metadata: {
-					groupId: document.group?.toString(),
-					documentId: document._id?.toString(),
+			const resp = await fetch(`${AI_SERVICE_URL}/ingest`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					documentId: document._id.toString(),
+					groupId: document.group.toString(),
 					filename: document.originalName || document.name,
-					mimeType: document.mimeType,
-				},
+					mimeType: document.mimeType || '',
+					storageUrl: document.storage?.url || null,
+					contentBase64,
+				}),
 			});
-			console.log("Chunks created:", chunks.length);
-			console.log("First chunk:");
-			console.log(chunks[0]?.content);
 
-			// 6. Embed & Store Vectors & Metadata
-			const chunksWithVectors = [];
-			for (const chunk of chunks) {
-				const vector = await embeddings.createEmbedding({ text: chunk.content });
-				const metaRecord = await metadataStore.createDocumentMetadata(document, chunk.metadata.chunkIndex, chunk.content);
-
-				chunksWithVectors.push({
-					content: chunk.content,
-					vector,
-					metadata: {
-						...chunk.metadata,
-						sourceType: 'document',
-						sourceId: document._id?.toString(),
-						groupId: document.group?.toString(),
-						filename: document.originalName || document.name,
-						mimeType: document.mimeType,
-						recordId: metaRecord.recordId,
-					},
-				});
+			if (!resp.ok) {
+				const detail = await resp.text();
+				throw new Error(`AI ingest failed (${resp.status}): ${detail}`);
 			}
 
-			const createdVectorIds = await vectorStore.upsertChunks(chunksWithVectors);
-
-			// 7. Update Document Status & Metadata to 'ready'
-			const providerVersion = embeddings.version || embeddingsProvider.version || 'v1';
+			const result = await resp.json();
 
 			document.processingStatus = DOCUMENT_PROCESSING_STATUS.READY;
-			document.vectorIds = createdVectorIds || [];
+			document.vectorIds = result.vectorIds || [];
 			document.metadata = {
 				...(document.metadata || {}),
-				chunkCount: chunks.length,
+				chunkCount: result.chunkCount || 0,
 				vectorized: true,
 				vectorizedAt: new Date(),
 				indexedAt: new Date(),
-				embeddingVersion: providerVersion,
+				embeddingVersion: result.embeddingVersion || 'v1',
 				processingError: null,
 			};
 
 			await document.save();
-			logger.info('Document knowledge processing completed successfully', {
-				documentId: document._id.toString(),
-				chunkCount: chunks.length,
-				status: document.processingStatus,
-			});
 
 			broadcastDocumentStatus({
 				documentId: document._id,
