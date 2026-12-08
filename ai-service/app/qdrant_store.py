@@ -41,7 +41,12 @@ def get_qdrant_client() -> QdrantClient:
 def _collection_dimensions(collection_info: Any) -> tuple[int | None, str | None, str | None]:
     vectors = collection_info.config.params.vectors
     if isinstance(vectors, dict):
-        raise QdrantConfigurationError("Qdrant collection must use one unnamed dense vector")
+        # Qdrant Cloud may serialize an unnamed vector as a map with an empty
+        # key. Accept only that representation; named or multiple vectors are
+        # incompatible with this service's unnamed-vector queries.
+        if len(vectors) != 1 or "" not in vectors:
+            raise QdrantConfigurationError("Qdrant collection must use one unnamed dense vector")
+        vectors = vectors[""]
     size = getattr(vectors, "size", None)
     distance = getattr(vectors, "distance", None)
     datatype = getattr(vectors, "datatype", None)

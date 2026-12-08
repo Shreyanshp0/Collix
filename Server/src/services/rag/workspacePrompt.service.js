@@ -16,7 +16,16 @@ export function computeFingerprint(aiConfig = {}) {
 		metadata: aiConfig.metadata || {},
 	};
 
-	const jsonString = JSON.stringify(normalized, Object.keys(normalized).sort());
+	const sortKeys = (value) => {
+		if (Array.isArray(value)) return value.map(sortKeys);
+		if (value && typeof value === 'object') {
+			return Object.fromEntries(
+				Object.keys(value).sort().map((key) => [key, sortKeys(value[key])])
+			);
+		}
+		return value;
+	};
+	const jsonString = JSON.stringify(sortKeys(normalized));
 	return crypto.createHash('sha256').update(jsonString).digest('hex');
 }
 
@@ -46,7 +55,7 @@ export async function getOrCreateWorkspacePrompt(aiConfig = {}, logger = default
 		customInstructions: aiConfig.additionalInstructions || '',
 	};
 	let compiledPrompt = `${behavior.identity}\nTone: ${behavior.tone}`;
-	let generator = { provider: 'groq', model: 'llama-3.1-8b-instant', version: '2026-08' };
+	let generator = { provider: 'groq', model: 'openai/gpt-oss-20b', version: '2026-12' };
 
 	try {
 		const resp = await fetch(`${AI_SERVICE_URL}/workspace-prompt`, {

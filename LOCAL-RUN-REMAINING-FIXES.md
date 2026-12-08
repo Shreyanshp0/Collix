@@ -1,99 +1,64 @@
 # Remaining fixes for a complete local run
 
-This checklist covers what still needs attention after the local URL and
-startup documentation updates. The core services use these local addresses:
+The app uses MongoDB Cloud and Qdrant Cloud with local services at:
 
-| Service | Address |
+| Component | Local address |
 |---|---|
-| React/Vite client | `http://localhost:5173` |
-| Express REST API | `http://localhost:5000/api/v1` |
-| Socket.IO | `http://localhost:5000` |
-| FastAPI AI service | `http://localhost:8000` |
-| MongoDB | Cloud cluster from `MONGODB_URI` in `Server/.env` |
+| React/Vite client | http://localhost:5173 |
+| Express REST API | http://localhost:5000/api/v1 |
+| Backend Socket.IO | http://localhost:5000 |
+| FastAPI AI service | http://localhost:8000 |
 
-## Required before the full app can be used
+## Remaining issues
 
-- [ ] **Configure MongoDB Cloud access.** The backend exits at startup if it
-  cannot connect to `MONGODB_URI` (`Server/src/config/database.js`). Keep the
-  cloud connection string in `Server/.env`, include the database name, and
-  allow your current IP in the cluster network access settings.
-- [ ] **Configure Groq.** Put a working `GROQ_API_KEY` in
-  `ai-service/.env`. Without it, AI health may respond, but asking AI or
-  generating workspace prompts will fail.
-- [ ] **Configure Qdrant Cloud.** Set `QDRANT_URL`, `QDRANT_API_KEY`, and
-  `QDRANT_COLLECTION=collix_vectors` in `ai-service/.env`. The collection
-  must be a 384D float32 cosine collection with the indexed tenant field
-  `groupId` (`is_tenant=true`). The AI service validates these settings and
-  collection details at startup.
-- [ ] **Set the backend-to-AI token.** Put the same strong
-  `AI_SERVICE_TOKEN` in `Server/.env` and `ai-service/.env`. The backend uses
-  it for ingestion, AI questions, workspace prompts, and scoped vector
-  deletion.
-- [ ] **Configure document storage.** Uploads currently use ImageKit through
-  `Server/src/providers/storage/imagekit.provider.js`. Set
-  `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, and
-  `IMAGEKIT_URL_ENDPOINT` in `Server/.env`. To make document upload fully
-  self-contained on localhost, implement a local storage provider and a
-  permission-checked document download route, then make local storage the
-  development default.
-- [ ] **Remove or replace the placeholder public HTML file.**
-  `Client/public/index.html` contains only `// TODO: implement\n`. The app's
-  real entry HTML is `Client/index.html`; remove the placeholder so Vite
-  cannot serve or copy a bogus `index.html` from the public directory.
+- [ ] **Reject or support legacy .doc files.** The upload allowlist accepts
+  .doc files, but the AI parser uses docx2txt, which only reads .docx. Legacy
+  .doc uploads can be stored but will fail or produce unusable text during
+  indexing.
 
-## Broken behavior to fix for a complete local experience
+## Already fixed or confirmed
 
-- [x] **Use one Socket.IO room name for document events.** Chat joins the room
-  named by the group ID in `Server/src/socket/chat.socket.js`, but document
-  created, processing, and deleted events now emit to the same group-ID room
-  in `Server/src/services/document.service.js` and
-  `Server/src/services/rag/documentProcessor.service.js`.
-- [ ] **Handle AI service outages clearly.** AI calls currently depend on
-  `AI_SERVICE_URL` being reachable from the backend. Keep it set to
-  `http://localhost:8000` and surface a useful UI message when the AI service
-  is stopped or its Groq key is invalid.
-- [ ] **Keep local ports aligned.** The client expects API `5000` and socket
-  `5000`; the backend allows the client origin `5173`; the AI service uses
-  `8000`. If any port changes, update both the relevant `.env` value and the
-  matching CORS configuration. Vite is configured to fail rather than silently
-  switch ports.
+- [x] MongoDB Cloud connection: the backend starts and connects successfully.
+- [x] Backend-to-AI authentication: the same generated AI_SERVICE_TOKEN is
+  present in Server/.env and ai-service/.env.
+- [x] ImageKit credentials: the required values are configured in Server/.env.
+- [x] Local URLs: the client points to backend port 5000, and the backend points
+  to AI port 8000.
+- [x] Vite entry point: removed Client/public/index.html, which could collide
+  with the actual Client/index.html.
+- [x] Backend environment load order: dotenv loads before modules capture
+  settings from process.env.
+- [x] Workspace prompt cache keys now include nested capability and metadata
+  settings instead of colliding across different workspace configurations.
+- [x] The frontend production build succeeds.
+- [x] The backend starts on port 5000.
+- [x] Qdrant schema validation and a real group-filtered vector query succeed.
+- [x] The AI service starts and reports ready after loading MiniLM.
+- [x] An authenticated AI RAG request returned an answer using Groq model
+  openai/gpt-oss-20b; workspace prompt generation also succeeded.
+- [x] The configured Llama model was retired for this account, so the AI
+  service defaults and local env now use openai/gpt-oss-20b.
 
-## Incomplete endpoints and non-blocking features
+## Non-blocking incomplete features
 
-These do not prevent the frontend from starting, but the related features
-remain unavailable or incomplete:
+These are not used by the current core chat, group, document, and AI workflow:
 
-- [ ] **Logout and refresh endpoints:** `Server/src/controllers/auth.controller.js`
-  contains unimplemented handlers, and `Server/src/routes/auth.routes.js`
-  does not register them. The current client logout only clears local auth
-  state; there is no server logout or refresh flow.
-- [ ] **Group update and deletion:** unimplemented controller handlers exist
-  in `Server/src/controllers/group.controller.js`, but no routes are wired in
-  `Server/src/routes/group.routes.js`.
-- [ ] **Notification preferences in the client:** the backend provides
-  `GET/PATCH /api/v1/notifications/preferences`, but
-  `Client/src/api/notifications.api.js` has no methods for them and the UI
-  does not expose preference settings.
-- [ ] **Rate limiting:** `Server/src/middleware/rateLimit.middleware.js` is a
-  placeholder. The socket registration accepts an optional rate-limit guard,
-  but the server does not provide one.
-- [ ] **Resolve the unused vector metadata model:**
-  `Server/src/models/EmbeddingChunk.js` is a placeholder and is not used by
-  the active Qdrant-backed RAG implementation. Remove it or implement it only
-  if MongoDB vector metadata becomes an explicit requirement.
+- Logout and refresh-token endpoints have unimplemented controller stubs and
+  are not registered. The client logout clears local auth state.
+- Group update and deletion handlers are unimplemented and have no routes.
+- Notification preference endpoints exist in the backend but are not wired
+  into the client.
+- The rate-limit middleware and MongoDB EmbeddingChunk model are placeholders;
+  neither is used by the active Qdrant RAG path.
 
-## Verification checklist
+## Remaining end-to-end checks
 
-After the fixes above, verify manually in order:
+1. Start the AI service and confirm http://localhost:8000/ready reports ready.
+2. Start the backend and confirm http://localhost:5000/api/v1/health responds.
+3. Start the frontend at http://localhost:5173 and confirm the login page loads.
+4. Register, sign in, create a group, and send messages.
+5. Upload a PDF, DOCX, TXT, or Markdown file and confirm it reaches ready.
+6. Ask the group AI a question and confirm a saved reply with document citations.
 
-1. `http://localhost:8000/health` returns a healthy response.
-2. `http://localhost:5000/api/v1/health` returns a healthy response.
-3. `http://localhost:5173` loads the login/register screen without browser
-   console errors.
-4. Register, sign in, create a group, and exchange messages between two
-   browser sessions to verify REST and Socket.IO.
-5. Ask the group AI a question and confirm a saved AI reply appears.
-6. Upload a document and confirm it reaches `ready`, appears for group
-   members, and can be retrieved in AI answers.
-
-The full startup commands and environment setup are in [README.md](README.md).
+Use the commands in README.md to start the services. No local MongoDB server is
+required; the backend uses the MongoDB Cloud URI in Server/.env.

@@ -33,7 +33,7 @@ export function toMessageDto(message, { author } = {}) {
 			name: message.aiMetadata?.displayName || author?.name || 'Collix AI',
 			type: 'ai',
 			provider: message.aiMetadata?.provider || 'groq',
-			model: message.aiMetadata?.model || 'llama-3.1-8b-instant',
+			model: message.aiMetadata?.model || 'openai/gpt-oss-20b',
 		};
 	} else {
 		authorDto = toUserDto(author || message.sender) || { id: getId(message.sender), name: 'System' };

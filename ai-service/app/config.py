@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     qdrant_collection: str = "collix_vectors"
     ai_service_token: str = ""
     groq_api_key: str = ""
-    groq_model: str = "llama-3.1-8b-instant"
+    groq_model: str = "openai/gpt-oss-20b"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     ai_temperature: float = 0.2
     ai_max_tokens: int = 1024
@@ -31,10 +31,7 @@ Directives:
 5. Safety: Maintain strict data privacy and safety rules."""
 
 MODEL_LIMITS = {
-    "llama-3.1-8b-instant": {"context_window": 8192, "reserve_output": 1024, "max_prompt_tokens": 7168},
-    "llama-3.3-70b-versatile": {"context_window": 32768, "reserve_output": 2048, "max_prompt_tokens": 30720},
-    "llama3-8b-8192": {"context_window": 8192, "reserve_output": 1024, "max_prompt_tokens": 7168},
-    "llama3-70b-8192": {"context_window": 8192, "reserve_output": 1024, "max_prompt_tokens": 7168},
+    "openai/gpt-oss-20b": {"context_window": 131072, "reserve_output": 1024, "max_prompt_tokens": 130048},
     "mixtral-8x7b-32768": {"context_window": 32768, "reserve_output": 2048, "max_prompt_tokens": 30720},
     "default": {"context_window": 8192, "reserve_output": 1024, "max_prompt_tokens": 7168},
 }

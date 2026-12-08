@@ -34,7 +34,7 @@ const promptTemplateSchema = new Schema(
 		},
 		generator: {
 			provider: { type: String, default: 'groq' },
-			model: { type: String, default: 'llama-3.1-8b-instant' },
+			model: { type: String, default: 'openai/gpt-oss-20b' },
 			version: { type: String, default: '2026-08' },
 		},
 		promptVersion: {

@@ -1,10 +1,8 @@
-import dotenv from 'dotenv';
+import 'dotenv/config';
 import { createServer } from 'node:http';
 import connectDatabase from './src/config/database.js';
 import app from './src/app.js';
 import { initializeSocketServer } from './src/socket/index.js';
-
-dotenv.config();
 
 const PORT = process.env.PORT || 5000;
 
