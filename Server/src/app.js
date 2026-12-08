@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { getAllowedOrigins } from './config/socket.js';
 import authRoutes from './routes/auth.routes.js';
 import groupRoutes from './routes/group.routes.js';
 import messageRoutes from './routes/message.routes.js';
@@ -10,8 +11,18 @@ import errorMiddleware from './middleware/error.middleware.js';
 
 const app = express();
 
-const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-app.use(cors({ origin: [clientUrl, 'http://localhost:5173'], credentials: true }));
+const allowedOrigins = getAllowedOrigins();
+app.use(
+	cors({
+		origin: (origin, callback) => {
+			if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ''))) {
+				return callback(null, true);
+			}
+			return callback(new Error(`Origin ${origin} not allowed by CORS`));
+		},
+		credentials: true,
+	})
+);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

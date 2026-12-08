@@ -82,9 +82,13 @@ The configured collection must use a single unnamed dense vector:
 - Distance: cosine
 - Datatype: float32
 - Payload tenant field: keyword `groupId`, with `is_tenant=true`
+- Payload document field: keyword `documentId`
 
-The AI service validates Qdrant credentials, connectivity, vector dimension,
-distance, and tenant index at startup. `GET /ready` reports Qdrant readiness.
+At startup, the AI service inspects the existing `collix_vectors` collection,
+creates any missing required payload index (`groupId` or `documentId`) without
+recreating the collection or deleting existing vectors, and then validates
+Qdrant credentials, connectivity, vector dimension, distance, datatype, and
+both payload indexes. `GET /ready` reports Qdrant readiness.
 It does not create or replace the collection.
 
 Required `ai-service/.env` values:

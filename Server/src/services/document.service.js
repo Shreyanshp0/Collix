@@ -237,9 +237,38 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		return { success: true };
 	}
 
-	return { deleteDocument, getDocument, listDocuments, uploadDocument };
+	async function reprocessDocument({ userId, documentId }) {
+		const document = await Document.findById(documentId);
+		if (!document) {
+			throw new NotFoundError('Document');
+		}
+
+		const { membership } = await ensureGroupAccess({ userId, groupId: document.group });
+		const isUploader = getId(document.uploadedBy) === getId(userId);
+		const canReprocess = isUploader || [GROUP_ROLES.OWNER, GROUP_ROLES.ADMIN].includes(membership.role);
+		if (!canReprocess) {
+			throw new AuthorizationError('You do not have permission to reprocess this document');
+		}
+
+		if (document.processingStatus === DOCUMENT_PROCESSING_STATUS.READY && document.metadata?.vectorized) {
+			return toDocumentDto(document);
+		}
+
+		document.processingStatus = DOCUMENT_PROCESSING_STATUS.QUEUED;
+		document.metadata = {
+			...(document.metadata || {}),
+			processingError: null,
+		};
+		await document.save();
+
+		documentProcessor.enqueueDocument(document._id);
+		await document.populate('uploadedBy', 'name username avatar');
+		return toDocumentDto(document);
+	}
+
+	return { deleteDocument, getDocument, listDocuments, reprocessDocument, uploadDocument };
 }
 
 const documentService = createDocumentService();
-export const { deleteDocument, getDocument, listDocuments, uploadDocument } = documentService;
+export const { deleteDocument, getDocument, listDocuments, reprocessDocument, uploadDocument } = documentService;
 export default documentService;

@@ -10,6 +10,7 @@ from app.config import settings
 
 VECTOR_DIMENSION = 384
 TENANT_FIELD = "groupId"
+DOCUMENT_FIELD = "documentId"
 BATCH_SIZE = 64
 
 
@@ -19,6 +20,18 @@ class QdrantConfigurationError(RuntimeError):
 
 class QdrantUnavailableError(RuntimeError):
     pass
+
+
+def _classify_qdrant_error(exc: Exception, action: str) -> None:
+    if isinstance(exc, (ValueError, QdrantConfigurationError, QdrantUnavailableError)):
+        raise exc
+    status_code = getattr(exc, "status_code", None)
+    msg = str(exc).lower()
+    if status_code in (400, 401, 403, 404, 422) or any(
+        token in msg for token in ("index required", "bad request", "not found")
+    ):
+        raise QdrantConfigurationError(f"{action}: {exc}") from exc
+    raise QdrantUnavailableError(f"{action}: {exc}") from exc
 
 
 def _require_qdrant_settings() -> tuple[str, str, str]:
@@ -55,15 +68,76 @@ def _collection_dimensions(collection_info: Any) -> tuple[int | None, str | None
     return size, distance_name, datatype_name
 
 
+def _validate_keyword_index(
+    payload_schema: dict[str, Any],
+    field_name: str,
+    collection_name: str,
+    *,
+    require_tenant: bool = False,
+) -> None:
+    index_info = payload_schema.get(field_name)
+    if index_info is None:
+        raise QdrantConfigurationError(
+            f"Collection '{collection_name}' needs a keyword payload index on {field_name}"
+        )
+    data_type = str(getattr(index_info, "data_type", "")).lower().split(".")[-1]
+    if data_type != "keyword":
+        raise QdrantConfigurationError(f"{field_name} payload index must be keyword type")
+    if require_tenant:
+        index_params = getattr(index_info, "params", None)
+        keyword_params = getattr(index_params, "keyword_index_params", None) or index_params
+        is_tenant = getattr(keyword_params, "is_tenant", None)
+        if is_tenant is not True:
+            raise QdrantConfigurationError(f"{field_name} payload index must enable is_tenant")
+
+
+def ensure_payload_indexes(client: QdrantClient | None = None) -> None:
+    _, _, collection_name = _require_qdrant_settings()
+    qdrant = client or get_qdrant_client()
+    try:
+        info = qdrant.get_collection(collection_name=collection_name)
+    except Exception as exc:
+        _classify_qdrant_error(exc, f"Qdrant collection '{collection_name}' is unavailable")
+
+    payload_schema = getattr(info, "payload_schema", None) or {}
+
+    if payload_schema.get(TENANT_FIELD) is None:
+        try:
+            qdrant.create_payload_index(
+                collection_name=collection_name,
+                field_name=TENANT_FIELD,
+                field_schema=models.KeywordIndexParams(
+                    type=models.KeywordIndexType.KEYWORD,
+                    is_tenant=True,
+                ),
+                wait=True,
+            )
+        except Exception as exc:
+            raise QdrantConfigurationError(
+                f"Failed to create tenant payload index '{TENANT_FIELD}' on '{collection_name}': {exc}"
+            ) from exc
+
+    if payload_schema.get(DOCUMENT_FIELD) is None:
+        try:
+            qdrant.create_payload_index(
+                collection_name=collection_name,
+                field_name=DOCUMENT_FIELD,
+                field_schema=models.PayloadSchemaType.KEYWORD,
+                wait=True,
+            )
+        except Exception as exc:
+            raise QdrantConfigurationError(
+                f"Failed to create payload index '{DOCUMENT_FIELD}' on '{collection_name}': {exc}"
+            ) from exc
+
+
 def validate_collection(client: QdrantClient | None = None) -> None:
     _, _, collection_name = _require_qdrant_settings()
     qdrant = client or get_qdrant_client()
     try:
         info = qdrant.get_collection(collection_name=collection_name)
     except Exception as exc:
-        raise QdrantUnavailableError(
-            f"Qdrant collection '{collection_name}' is unavailable: {exc}"
-        ) from exc
+        _classify_qdrant_error(exc, f"Qdrant collection '{collection_name}' is unavailable")
 
     size, distance, datatype = _collection_dimensions(info)
     if size != VECTOR_DIMENSION:
@@ -80,23 +154,13 @@ def validate_collection(client: QdrantClient | None = None) -> None:
         )
 
     payload_schema = getattr(info, "payload_schema", None) or {}
-    tenant_index = payload_schema.get(TENANT_FIELD)
-    if tenant_index is None:
-        raise QdrantConfigurationError(
-            f"Collection '{collection_name}' needs a keyword payload index on {TENANT_FIELD}"
-        )
-    data_type = str(getattr(tenant_index, "data_type", "")).lower().split(".")[-1]
-    index_params = getattr(tenant_index, "params", None)
-    keyword_params = getattr(index_params, "keyword_index_params", None) or index_params
-    is_tenant = getattr(keyword_params, "is_tenant", None)
-    if data_type and data_type != "keyword":
-        raise QdrantConfigurationError(f"{TENANT_FIELD} payload index must be keyword type")
-    if is_tenant is not True:
-        raise QdrantConfigurationError(f"{TENANT_FIELD} payload index must enable is_tenant")
+    _validate_keyword_index(payload_schema, TENANT_FIELD, collection_name, require_tenant=True)
+    _validate_keyword_index(payload_schema, DOCUMENT_FIELD, collection_name, require_tenant=False)
 
 
-def initialize_qdrant() -> None:
-    validate_collection()
+def initialize_qdrant(client: QdrantClient | None = None) -> None:
+    ensure_payload_indexes(client)
+    validate_collection(client)
 
 
 def close_qdrant_client() -> None:
@@ -207,7 +271,7 @@ def upsert_document_chunks(
                 wait=True,
             )
     except Exception as exc:
-        raise QdrantUnavailableError(f"Qdrant document upsert failed: {exc}") from exc
+        _classify_qdrant_error(exc, "Qdrant document upsert failed")
     return point_ids
 
 
@@ -228,7 +292,7 @@ def delete_document_vectors(*, group_id: str, document_id: str) -> int:
             )
         return len(old_ids)
     except Exception as exc:
-        raise QdrantUnavailableError(f"Qdrant document deletion failed: {exc}") from exc
+        _classify_qdrant_error(exc, "Qdrant document deletion failed")
 
 
 def search_group_chunks(
@@ -249,7 +313,7 @@ def search_group_chunks(
             with_vectors=False,
         )
     except Exception as exc:
-        raise QdrantUnavailableError(f"Qdrant group search failed: {exc}") from exc
+        _classify_qdrant_error(exc, "Qdrant group search failed")
 
     return [
         {"payload": point.payload or {}, "score": float(point.score)}

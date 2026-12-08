@@ -142,6 +142,8 @@ async def ask(req: AskRequest, _auth: None = Depends(require_backend_token)):
 
     try:
         result = await rag_graph.ainvoke(initial_state)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except QdrantConfigurationError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except QdrantUnavailableError as exc:
@@ -174,6 +176,8 @@ async def delete_document(req: DeleteDocumentRequest, _auth: None = Depends(requ
             document_id=req.documentId,
         )
         return {"documentId": req.documentId, "deletedCount": deleted_count}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except QdrantConfigurationError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except QdrantUnavailableError as exc:

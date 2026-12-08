@@ -20,11 +20,18 @@ service never receives Qdrant credentials from the frontend. The Qdrant key
 is held only by this Python service.
 
 The collection must be named `collix_vectors`, use one unnamed dense vector
-of 384 `float32` dimensions and cosine distance, and have a keyword payload
-index for `groupId` created with `is_tenant=true`. Startup validates the
-connection and collection configuration; it does not create or replace the
-collection. Qdrant's tenant index improves tenant locality, while the
-mandatory `groupId` query filter enforces application-level isolation.
+of 384 `float32` dimensions and cosine distance, and have two keyword payload
+indexes:
+
+- `groupId` (`KEYWORD`, `is_tenant=true`)
+- `documentId` (`KEYWORD`)
+
+At startup, `initialize_qdrant()` inspects the existing collection schema,
+creates any missing required payload index (`groupId` or `documentId`) without
+recreating the collection or deleting existing vectors, and then validates the
+collection dimensions, distance, datatype, and both indexes. Qdrant's tenant
+index improves tenant locality, while the mandatory `groupId` query filter
+enforces application-level isolation.
 
 ## Ingestion and retrieval
 

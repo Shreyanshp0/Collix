@@ -2,7 +2,7 @@ import { Router } from 'express';
 import authenticate from '../middleware/auth.middleware.js';
 import { uploadDocuments } from '../middleware/multer.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
-import { create, getById, list, remove } from '../controllers/document.controller.js';
+import { create, getById, list, remove, reprocess } from '../controllers/document.controller.js';
 import { validateDocumentParams, validateDocumentPayload } from '../validators/document.validator.js';
 
 const router = Router();
@@ -24,6 +24,12 @@ router.get('/groups/:groupId/documents', authenticate, validate({ params: valida
  * Fetch a single document by id.
  */
 router.get('/documents/:documentId', authenticate, validate({ params: validateDocumentParams }), getById);
+
+/**
+ * POST /api/v1/documents/:documentId/reprocess
+ * Re-enqueue a failed or unindexed document for AI ingestion.
+ */
+router.post('/documents/:documentId/reprocess', authenticate, validate({ params: validateDocumentParams }), reprocess);
 
 /**
  * DELETE /api/v1/documents/:documentId
