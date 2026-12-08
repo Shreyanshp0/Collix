@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import PromptTemplate from '../../models/PromptTemplate.js';
 import defaultLogger from '../../utils/logger.js';
+import { AI_CONFIG } from '../../config/ai.config.js';
 
-const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
+const AI_SERVICE_URL = AI_CONFIG.serviceUrl;
 
 export function computeFingerprint(aiConfig = {}) {
 	const normalized = {
@@ -56,6 +57,7 @@ export async function getOrCreateWorkspacePrompt(aiConfig = {}, logger = default
 				'X-AI-Service-Token': process.env.AI_SERVICE_TOKEN || '',
 			},
 			body: JSON.stringify({ aiConfiguration: aiConfig }),
+			signal: AbortSignal.timeout(AI_CONFIG.timeoutMs),
 		});
 		if (resp.ok) {
 			const data = await resp.json();

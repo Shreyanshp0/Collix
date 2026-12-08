@@ -18,8 +18,8 @@ startup documentation updates. The core services use these local addresses:
   cloud connection string in `Server/.env`, include the database name, and
   allow your current IP in the cluster network access settings.
 - [ ] **Configure Groq.** Put a working `GROQ_API_KEY` in
-  `ai-service/.env`. Without it, AI health may respond, but asking AI or
-  generating workspace prompts will fail.
+  `ai-service/.env`. The AI service refuses startup when this key or the
+  required `AI_SERVICE_TOKEN` is missing.
 - [ ] **Configure Qdrant Cloud.** Set `QDRANT_URL`, `QDRANT_API_KEY`, and
   `QDRANT_COLLECTION=collix_vectors` in `ai-service/.env`. The collection
   must be a 384D float32 cosine collection with the indexed tenant field
@@ -29,6 +29,10 @@ startup documentation updates. The core services use these local addresses:
   `AI_SERVICE_TOKEN` in `Server/.env` and `ai-service/.env`. The backend uses
   it for ingestion, AI questions, workspace prompts, and scoped vector
   deletion.
+- [ ] **Set backend request timeouts if needed.** In `Server/.env`,
+  `AI_TIMEOUT_MS` controls question and workspace-prompt calls (default
+  `120000` ms), while `AI_INGEST_TIMEOUT_MS` controls ingestion and vector
+  deletion (default `300000` ms).
 - [ ] **Configure document storage.** Uploads currently use ImageKit through
   `Server/src/providers/storage/imagekit.provider.js`. Set
   `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, and
@@ -86,7 +90,8 @@ remain unavailable or incomplete:
 
 After the fixes above, verify manually in order:
 
-1. `http://localhost:8000/health` returns a healthy response.
+1. `http://localhost:8000/health` returns a liveness response and
+   `http://localhost:8000/ready` returns `{"status":"ready","vectorStore":"qdrant"}`.
 2. `http://localhost:5000/api/v1/health` returns a healthy response.
 3. `http://localhost:5173` loads the login/register screen without browser
    console errors.

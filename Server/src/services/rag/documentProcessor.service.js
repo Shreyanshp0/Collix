@@ -5,8 +5,9 @@ import defaultLogger, { assertLogger } from '../../utils/logger.js';
 import eventBus from '../eventBus.service.js';
 import { getIO } from '../../socket/index.js';
 import { SOCKET_EVENTS } from '../../utils/socket.utils.js';
+import { AI_CONFIG } from '../../config/ai.config.js';
 
-const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
+const AI_SERVICE_URL = AI_CONFIG.serviceUrl;
 
 function broadcastDocumentStatus({ documentId, groupId, status, metadata = {}, error = null }) {
 	const io = getIO();
@@ -65,6 +66,7 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 					storageUrl: document.storage?.url || null,
 					contentBase64,
 				}),
+				signal: AbortSignal.timeout(AI_CONFIG.ingestTimeoutMs),
 			});
 
 			if (!resp.ok) {
@@ -156,7 +158,21 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 		});
 	}
 
-	return { enqueueDocument, processDocument };
+	async function recoverPendingDocuments() {
+		const pending = await Document.find({
+			processingStatus: { $in: [
+				DOCUMENT_PROCESSING_STATUS.UPLOADED,
+				DOCUMENT_PROCESSING_STATUS.QUEUED,
+				DOCUMENT_PROCESSING_STATUS.PROCESSING,
+			] },
+		}).select('_id').lean();
+
+		for (const document of pending) enqueueDocument(document._id);
+		if (pending.length) logger.info('Requeued pending document processing jobs', { count: pending.length });
+		return pending.length;
+	}
+
+	return { enqueueDocument, processDocument, recoverPendingDocuments };
 }
 
 const documentProcessor = createDocumentProcessor();

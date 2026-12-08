@@ -26,6 +26,8 @@ from app.workspace_prompt import generate_workspace_prompt
 async def lifespan(_app: FastAPI):
     if not settings.ai_service_token:
         raise RuntimeError("AI_SERVICE_TOKEN must be configured")
+    if not settings.groq_api_key:
+        raise RuntimeError("GROQ_API_KEY must be configured")
     initialize_qdrant()
     probe_vector = get_embeddings().embed_query("Collix embedding dimension check")
     if len(probe_vector) != VECTOR_DIMENSION:
@@ -84,6 +86,8 @@ def health():
 
 @app.get("/ready")
 def ready():
+    if not settings.groq_api_key:
+        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured")
     if not check_qdrant_ready():
         raise HTTPException(status_code=503, detail="Qdrant is not ready")
     return {"status": "ready", "vectorStore": "qdrant"}

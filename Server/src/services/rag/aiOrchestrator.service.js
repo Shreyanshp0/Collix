@@ -10,7 +10,7 @@ import capabilityDetector from '../ai/capabilityDetector.service.js';
 import workspacePolicyEngine from '../ai/workspacePolicyEngine.service.js';
 import responsePolicy from '../ai/responsePolicy.service.js';
 
-const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
+const AI_SERVICE_URL = AI_CONFIG.serviceUrl;
 
 async function parseSseStream(response, onEvent) {
 	const reader = response.body.getReader();
@@ -210,7 +210,7 @@ export function createAiOrchestrator({
 			});
 
 			const io = getIO();
-			if (io) io.to(groupId).emit('new-message', messageDto);
+			if (io && typeof onEvent !== 'function') io.to(groupId).emit('new-message', messageDto);
 
 			eventBus.publish('AI_RESPONSE_READY', {
 				groupId,

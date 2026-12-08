@@ -8,7 +8,9 @@ export const AI_CONFIG = Object.freeze({
 	temperature: parseFloat(process.env.AI_TEMPERATURE || '0.2'),
 	maxTokens: parseInt(process.env.AI_MAX_TOKENS || '1024', 10),
 	topP: parseFloat(process.env.AI_TOP_P || '1.0'),
-	timeoutMs: parseInt(process.env.AI_TIMEOUT_MS || '30000', 10),
+	timeoutMs: parseInt(process.env.AI_TIMEOUT_MS || '120000', 10),
+	ingestTimeoutMs: parseInt(process.env.AI_INGEST_TIMEOUT_MS || '300000', 10),
+	serviceUrl: (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, ''),
 
 	// RAG & Retrieval parameters
 	retrieval: Object.freeze({

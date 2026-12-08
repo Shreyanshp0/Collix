@@ -12,6 +12,7 @@ import defaultLogger, { assertLogger } from '../utils/logger.js';
 import eventBus from './eventBus.service.js';
 import { getIO } from '../socket/index.js';
 import { SOCKET_EVENTS } from '../utils/socket.utils.js';
+import { AI_CONFIG } from '../config/ai.config.js';
 
 function getId(value) {
 	return value?.toString?.() || value?._id?.toString?.() || value;
@@ -87,7 +88,9 @@ export function createDocumentService({ provider = storageProvider, logger = def
 
 			try {
 				const storageResult = await provider.uploadFile(file, { folder: `collix/groups/${groupId}` });
-				const document = await Document.create({
+				let document;
+				try {
+					document = await Document.create({
 					group: groupId,
 					uploadedBy: userId,
 					name: file.originalname,
@@ -110,8 +113,19 @@ export function createDocumentService({ provider = storageProvider, logger = def
 						embeddingVersion: null,
 						chunkCount: 0,
 					},
-					version: 1,
-				});
+						version: 1,
+					});
+				} catch (databaseError) {
+					try {
+						await provider.deleteFile(storageResult);
+					} catch (cleanupError) {
+						logger.error('Failed to clean up uploaded file after document persistence failure', {
+							documentId: storageResult.key,
+							error: cleanupError?.message || cleanupError,
+						});
+					}
+					throw databaseError;
+				}
 
 				await document.populate('uploadedBy', 'name username avatar');
 
@@ -195,13 +209,12 @@ export function createDocumentService({ provider = storageProvider, logger = def
 			throw new AuthorizationError('You do not have permission to delete this document');
 		}
 
-		const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
 		const aiServiceToken = process.env.AI_SERVICE_TOKEN;
 		if (!aiServiceToken) {
 			throw new DependencyError('AI_SERVICE_TOKEN is not configured');
 		}
 
-		const vectorDeleteResponse = await fetch(`${aiServiceUrl}/delete-document`, {
+		const vectorDeleteResponse = await fetch(`${AI_CONFIG.serviceUrl}/delete-document`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
@@ -211,7 +224,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 				groupId: document.group.toString(),
 				documentId: document._id.toString(),
 			}),
-			signal: AbortSignal.timeout(30000),
+			signal: AbortSignal.timeout(AI_CONFIG.ingestTimeoutMs),
 		});
 		if (!vectorDeleteResponse.ok) {
 			const details = await vectorDeleteResponse.text();
@@ -223,6 +236,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 				await provider.deleteFile(document.storage);
 			} catch (error) {
 				logger.error('Failed to delete document from storage provider', { error, documentId, key: document.storage.key });
+				throw new DependencyError('Document storage cleanup failed; the document record was retained for retry');
 			}
 		}
 
