@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import io
 import os
 import tempfile
@@ -7,13 +6,12 @@ from functools import lru_cache
 
 import docx2txt
 import httpx
-from langchain_chroma import Chroma
-from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
 from app.config import settings
+from app.qdrant_store import VECTOR_DIMENSION, upsert_document_chunks
 
 
 @lru_cache(maxsize=1)
@@ -24,14 +22,23 @@ def get_embeddings() -> HuggingFaceEmbeddings:
     )
 
 
-@lru_cache(maxsize=1)
-def get_vector_store() -> Chroma:
-    return Chroma(
-        collection_name="collix_rag",
-        embedding_function=get_embeddings(),
-        persist_directory=settings.chroma_dir,
-        collection_metadata={"hnsw:space": "cosine"},
-    )
+def embed_texts(texts: list[str]) -> list[list[float]]:
+    vectors = get_embeddings().embed_documents(texts)
+    for vector in vectors:
+        if len(vector) != VECTOR_DIMENSION:
+            raise ValueError(
+                f"Embedding model returned {len(vector)} dimensions; expected {VECTOR_DIMENSION}"
+            )
+    return vectors
+
+
+def embed_query(text: str) -> list[float]:
+    vector = get_embeddings().embed_query(text)
+    if len(vector) != VECTOR_DIMENSION:
+        raise ValueError(
+            f"Embedding model returned {len(vector)} dimensions; expected {VECTOR_DIMENSION}"
+        )
+    return vector
 
 
 async def _fetch_bytes(storage_url: str | None, content_base64: str | None) -> bytes:
@@ -90,41 +97,42 @@ async def ingest_document(
         raise ValueError("Document parser returned no text content")
 
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
-    docs: list[Document] = []
-    ids: list[str] = []
+    chunks: list[dict] = []
     chunk_idx = 0
 
     for page_text, page_num in pages:
         for chunk in splitter.split_text(page_text):
             if not chunk.strip():
                 continue
-            vec_id = hashlib.sha1(f"{group_id}:{document_id}:{chunk_idx}".encode()).hexdigest()
             meta = {
                 "groupId": str(group_id),
                 "documentId": str(document_id),
                 "sourceId": str(document_id),
                 "sourceType": "document",
                 "filename": filename,
+                "source": filename,
                 "mimeType": mime_type,
                 "chunkIndex": chunk_idx,
             }
             if page_num is not None:
                 meta["page"] = page_num
-            docs.append(Document(page_content=chunk, metadata=meta))
-            ids.append(vec_id)
+            chunks.append({**meta, "content": chunk})
             chunk_idx += 1
 
-    if not docs:
+    if not chunks:
         raise ValueError("No non-empty chunks produced from document")
 
-    store = get_vector_store()
-    # Replace any prior vectors for this document idempotently.
-    store.delete(where={"documentId": str(document_id)})
-    store.add_documents(documents=docs, ids=ids)
+    vectors = embed_texts([chunk["content"] for chunk in chunks])
+    vector_ids = upsert_document_chunks(
+        group_id=str(group_id),
+        document_id=str(document_id),
+        chunks=chunks,
+        embeddings=vectors,
+    )
 
     return {
         "documentId": str(document_id),
-        "chunkCount": len(docs),
-        "vectorIds": ids,
+        "chunkCount": len(chunks),
+        "vectorIds": vector_ids,
         "embeddingVersion": settings.embedding_model,
     }

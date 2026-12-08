@@ -51,7 +51,10 @@ export async function getOrCreateWorkspacePrompt(aiConfig = {}, logger = default
 	try {
 		const resp = await fetch(`${AI_SERVICE_URL}/workspace-prompt`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
+			headers: {
+				'Content-Type': 'application/json',
+				'X-AI-Service-Token': process.env.AI_SERVICE_TOKEN || '',
+			},
 			body: JSON.stringify({ aiConfiguration: aiConfig }),
 		});
 		if (resp.ok) {

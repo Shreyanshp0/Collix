@@ -42,11 +42,10 @@ support, and advanced personalization (see Section 8).
 
 ## 2.1 Product Perspective
 
-The system is a single web-based collaboration platform built using the
-MERN stack, deployed as one backend service (not a microservices
-architecture). AI capabilities are powered through LangChain's RAG
-pipeline, called in-process from the same Express backend. Real-time
-communication uses Socket.IO.
+The system is a web-based collaboration platform with a React client, an
+Express/Socket.IO backend, MongoDB Cloud, and a separate FastAPI AI service.
+RAG vectors are stored in Qdrant Cloud. Real-time communication uses
+Socket.IO.
 
 ## 2.2 Product Functions
 
@@ -180,22 +179,19 @@ The AI shall:
 
 ## Database
 - MongoDB (documents, messages, users, groups)
-- Vector store for embeddings — FAISS (in-process, simplest for a
-  solo/short-timeline build) or a hosted vector DB if time allows
+- Qdrant Cloud collection `collix_vectors` for document chunk vectors,
+  partitioned by a mandatory `groupId` payload filter
 
 ## AI
-- LangChain (RAG orchestration)
-- Embedding model: to be finalized (e.g. OpenAI embeddings or a local
-  sentence-transformer model)
-- LLM API: to be finalized (subject to cost/rate-limit constraints)
+- FastAPI + LangChain/LangGraph RAG microservice
+- Embedding model: `sentence-transformers/all-MiniLM-L6-v2` (384D)
+- LLM API: Groq (`GROQ_MODEL` configuration)
 
-## DevOps
-- Docker
-- Jenkins or GitHub Actions (decision point: switch to GitHub Actions
-  if Jenkins setup is not working cleanly by the mid-point of the
-  timeline)
-- AWS EC2
-- GitHub
+## External services
+- MongoDB Cloud
+- Qdrant Cloud
+- ImageKit document storage
+- Groq inference
 
 ------------------------------------------------------------------------
 
@@ -239,14 +235,19 @@ The AI shall:
 | status | String | e.g. `processing`, `ready`, `failed` |
 | createdAt | Date | |
 
-## EmbeddingChunk (vector store metadata)
+## Qdrant chunk payload
 | Field | Type | Notes |
 |---|---|---|
-| _id | ObjectId / vector ID | |
-| groupId | ObjectId | **used to enforce retrieval isolation** |
-| documentId | ObjectId | ref: Document |
-| chunkText | String | |
-| vector | Float[] | embedding |
+| groupId | String | Required tenant filter and Qdrant tenant-index field |
+| documentId | String | Used with groupId for document replacement/deletion |
+| chunkIndex | Integer | Stable ordering within a document |
+| content | String | Extracted chunk text |
+| source / filename | String | Citation metadata |
+| page | Integer, optional | Source page when available |
+
+Vectors use `sentence-transformers/all-MiniLM-L6-v2` (384D, float32,
+cosine). The active implementation stores vectors in Qdrant Cloud, not in a
+MongoDB `EmbeddingChunk` collection.
 
 ------------------------------------------------------------------------
 
@@ -279,17 +280,17 @@ Express REST API ── Socket.IO (group-scoped rooms)
   │
 Node Backend (single service)
   │
-  ├── MongoDB (users, groups, messages, documents)
+  ├── MongoDB Cloud (users, groups, messages, document metadata)
   │
-  └── RAG Module (in-process, called by backend)
-         │
-   PDF Upload → Chunking → Embeddings → Vector Store (namespaced by groupId)
-         │
-      Retrieval (filtered by groupId) → LLM → Answer
+  └── FastAPI AI service
+         ├── document extraction → chunking → MiniLM embeddings
+         ├── Qdrant Cloud (384D cosine vectors, tenant field groupId)
+         └── group-filtered retrieval → Groq → answer
 ```
 
-The RAG module is logically separated in code but runs within the same
-backend service in this version — not a separate deployed microservice.
+The backend verifies group membership before calling the AI service. The AI
+service requires a shared backend token, and every Qdrant query filters by
+the authorized group ID.
 
 ------------------------------------------------------------------------
 

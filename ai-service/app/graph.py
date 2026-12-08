@@ -7,7 +7,8 @@ from langchain_groq import ChatGroq
 from langgraph.graph import END, StateGraph
 
 from app.config import GLOBAL_SYSTEM_PROMPT, get_model_limits, settings
-from app.rag_store import get_vector_store
+from app.rag_store import embed_query
+from app.qdrant_store import search_group_chunks
 
 
 @lru_cache(maxsize=1)
@@ -79,25 +80,24 @@ def _format_context(chunks: list[dict[str, Any]]) -> str:
 
 
 def retrieve_node(state: RagState) -> RagState:
-    store = get_vector_store()
     threshold = state.get("similarity_threshold", settings.ai_similarity_threshold)
     k = state.get("candidate_limit", settings.ai_candidate_limit)
     chunk_limit = state.get("context_chunk_limit", settings.ai_context_chunk_limit)
 
-    raw_results = store.similarity_search_with_relevance_scores(
-        state["question"],
-        k=k,
-        filter={"groupId": str(state["group_id"])},
+    raw_results = search_group_chunks(
+        group_id=str(state["group_id"]),
+        query_vector=embed_query(state["question"]),
+        limit=k,
+        score_threshold=threshold,
     )
 
-    passing = [(doc, score) for doc, score in raw_results if score >= threshold]
-    selected = passing[:chunk_limit]
+    selected = raw_results[:chunk_limit]
 
     chunks = []
     citations = []
-    for doc, score in selected:
-        meta = doc.metadata or {}
-        text = (doc.page_content or "").strip()
+    for result in selected:
+        meta = result["payload"]
+        text = (meta.get("content") or "").strip()
         chunks.append({"text": text, "metadata": meta})
         snippet = f"{text[:280]}..." if len(text) > 280 else text
         citations.append(
@@ -109,14 +109,14 @@ def retrieve_node(state: RagState) -> RagState:
                 "page": meta.get("page"),
                 "chunk": meta.get("chunkIndex"),
                 "snippet": snippet,
-                "similarityScore": round(float(score), 3),
+                "similarityScore": round(result["score"], 3),
             }
         )
 
     return {
         "chunks": chunks,
         "citations": citations,
-        "passing_count": len(passing),
+        "passing_count": len(raw_results),
     }
 
 

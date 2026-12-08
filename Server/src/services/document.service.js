@@ -155,7 +155,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		const io = getIO();
 		if (io) {
 			dtos.forEach((doc) => {
-				io.to(`group:${groupId.toString()}`).emit(SOCKET_EVENTS.DOCUMENT_CREATED, { document: doc });
+				io.to(groupId.toString()).emit(SOCKET_EVENTS.DOCUMENT_CREATED, { document: doc });
 			});
 		}
 		return dtos;
@@ -195,6 +195,29 @@ export function createDocumentService({ provider = storageProvider, logger = def
 			throw new AuthorizationError('You do not have permission to delete this document');
 		}
 
+		const aiServiceUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
+		const aiServiceToken = process.env.AI_SERVICE_TOKEN;
+		if (!aiServiceToken) {
+			throw new DependencyError('AI_SERVICE_TOKEN is not configured');
+		}
+
+		const vectorDeleteResponse = await fetch(`${aiServiceUrl}/delete-document`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'X-AI-Service-Token': aiServiceToken,
+			},
+			body: JSON.stringify({
+				groupId: document.group.toString(),
+				documentId: document._id.toString(),
+			}),
+			signal: AbortSignal.timeout(30000),
+		});
+		if (!vectorDeleteResponse.ok) {
+			const details = await vectorDeleteResponse.text();
+			throw new DependencyError(`Could not remove document vectors (${vectorDeleteResponse.status}): ${details}`);
+		}
+
 		if (document.storage?.key) {
 			try {
 				await provider.deleteFile(document.storage);
@@ -206,7 +229,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		await Document.deleteOne({ _id: documentId });
 		const io = getIO();
 		if (io && document.group) {
-			io.to(`group:${document.group.toString()}`).emit(SOCKET_EVENTS.DOCUMENT_DELETED, {
+			io.to(document.group.toString()).emit(SOCKET_EVENTS.DOCUMENT_DELETED, {
 				documentId: documentId.toString(),
 				groupId: document.group.toString(),
 			});

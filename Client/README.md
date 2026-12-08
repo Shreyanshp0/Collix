@@ -1,18 +1,17 @@
-# React + Vite
+# Collix Client
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Local development
 
-Currently, two official plugins are available:
+From the repository root, configure the local API URLs and install dependencies:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```bash
+cd Client
+cp .env.example .env
+npm ci
+npm run dev
+```
 
-## React Compiler
-
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
-
-Note: This will impact Vite dev & build performances.
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Vite serves the app at `http://localhost:5173`. The default API URL is
+`http://localhost:5000/api/v1`; Socket.IO connects to `http://localhost:5000`.
+Set `VITE_API_URL` and `VITE_SOCKET_URL` in `.env` only if you use different
+local ports. Restart Vite after editing `.env`.

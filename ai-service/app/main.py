@@ -1,16 +1,52 @@
 import json
+import secrets
+from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.graph import compute_confidence, rag_graph, stream_rag_ask
-from app.rag_store import ingest_document
+from app.rag_store import get_embeddings, ingest_document
+from app.qdrant_store import (
+    QdrantConfigurationError,
+    QdrantUnavailableError,
+    check_qdrant_ready,
+    close_qdrant_client,
+    delete_document_vectors,
+    initialize_qdrant,
+    VECTOR_DIMENSION,
+)
 from app.workspace_prompt import generate_workspace_prompt
 
-app = FastAPI(title="Collix AI RAG Service", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if not settings.ai_service_token:
+        raise RuntimeError("AI_SERVICE_TOKEN must be configured")
+    initialize_qdrant()
+    probe_vector = get_embeddings().embed_query("Collix embedding dimension check")
+    if len(probe_vector) != VECTOR_DIMENSION:
+        raise RuntimeError(
+            f"Embedding model returned {len(probe_vector)} dimensions; expected {VECTOR_DIMENSION}"
+        )
+    try:
+        yield
+    finally:
+        close_qdrant_client()
+
+
+app = FastAPI(title="Collix AI RAG Service", version="1.0.0", lifespan=lifespan)
+
+
+def require_backend_token(x_ai_service_token: str | None = Header(default=None)):
+    expected = settings.ai_service_token
+    if not expected:
+        raise HTTPException(status_code=503, detail="AI service authentication is not configured")
+    if not x_ai_service_token or not secrets.compare_digest(x_ai_service_token, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized AI service request")
 
 
 class IngestRequest(BaseModel):
@@ -36,13 +72,25 @@ class WorkspacePromptRequest(BaseModel):
     aiConfiguration: dict[str, Any] = Field(default_factory=dict)
 
 
+class DeleteDocumentRequest(BaseModel):
+    documentId: str
+    groupId: str
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "model": settings.groq_model}
 
 
+@app.get("/ready")
+def ready():
+    if not check_qdrant_ready():
+        raise HTTPException(status_code=503, detail="Qdrant is not ready")
+    return {"status": "ready", "vectorStore": "qdrant"}
+
+
 @app.post("/ingest")
-async def ingest(req: IngestRequest):
+async def ingest(req: IngestRequest, _auth: None = Depends(require_backend_token)):
     try:
         return await ingest_document(
             document_id=req.documentId,
@@ -54,12 +102,16 @@ async def ingest(req: IngestRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except QdrantConfigurationError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except QdrantUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}") from exc
 
 
 @app.post("/ask")
-async def ask(req: AskRequest):
+async def ask(req: AskRequest, _auth: None = Depends(require_backend_token)):
     if not req.question.strip():
         raise HTTPException(status_code=400, detail="question is required")
 
@@ -88,7 +140,12 @@ async def ask(req: AskRequest):
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 
-    result = await rag_graph.ainvoke(initial_state)
+    try:
+        result = await rag_graph.ainvoke(initial_state)
+    except QdrantConfigurationError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except QdrantUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     citations = result.get("citations", [])
     confidence = compute_confidence(citations, result.get("passing_count", 0))
     return {
@@ -105,5 +162,19 @@ async def ask(req: AskRequest):
 
 
 @app.post("/workspace-prompt")
-async def workspace_prompt(req: WorkspacePromptRequest):
+async def workspace_prompt(req: WorkspacePromptRequest, _auth: None = Depends(require_backend_token)):
     return await generate_workspace_prompt(req.aiConfiguration)
+
+
+@app.post("/delete-document")
+async def delete_document(req: DeleteDocumentRequest, _auth: None = Depends(require_backend_token)):
+    try:
+        deleted_count = delete_document_vectors(
+            group_id=req.groupId,
+            document_id=req.documentId,
+        )
+        return {"documentId": req.documentId, "deletedCount": deleted_count}
+    except QdrantConfigurationError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except QdrantUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

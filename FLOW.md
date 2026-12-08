@@ -163,7 +163,8 @@ Store in MongoDB
 Broadcast to group's Socket.IO room
       │
       ▼
-Background: embed + store in group's vector index (async, non-blocking)
+Background: AI service chunks and embeds the document, then upserts Qdrant
+points with groupId and documentId payload metadata (async, non-blocking)
 ```
 
 Also included in v1 chat: typing indicators, online/offline presence,
@@ -178,10 +179,10 @@ history with pagination.
 User asks a question (ask-AI box)
       │
       ▼
-Embed question, normalize vector
+Embed question with sentence-transformers/all-MiniLM-L6-v2 (384D)
       │
       ▼
-Search group's FAISS index (top-10 candidates)
+Search Qdrant Cloud with mandatory groupId tenant filter (top-10 candidates)
       │
       ▼
 Apply similarity threshold
@@ -232,10 +233,11 @@ Reject  Store document (scoped to groupId)
           Chunk (splitter.js, ~1000 chars / ~200 overlap)
                 │
                 ▼
-          Embed each chunk (MiniLM, in-process)
+          Embed each chunk (MiniLM, in the FastAPI AI service)
                 │
                 ▼
-          Store in group's FAISS index + MongoDB metadata
+          Upsert deterministic points into Qdrant Cloud; save processing
+          metadata and returned vector IDs in MongoDB
                 │
                 ▼
           Update in-memory cache immediately (no stale reads)
@@ -276,8 +278,8 @@ A group's chat and documents form a self-contained, isolated context.
 - Uploaded PDFs are chunked, embedded, and indexed per group.
 - The AI never answers from outside its group's own data, and says so
   explicitly when it can't find an answer.
-- Group isolation is enforced structurally (one FAISS index per group,
-  membership checked on every sensitive action) — not just assumed.
+- Group isolation is enforced with backend membership checks and a required
+  Qdrant groupId filter on every retrieval and document deletion query.
 
 ------------------------------------------------------------------------
 

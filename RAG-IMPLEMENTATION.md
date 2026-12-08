@@ -1,289 +1,120 @@
-# RAG Implementation Plan
+# Collix RAG Implementation
 
-Group-isolated, context-aware AI assistant for the Collaborative Chat
-Platform. This document describes the exact pipeline, storage format,
-retrieval mechanics, and deployment considerations for the RAG system.
+This document describes the active RAG implementation in `ai-service/` and
+the backend calls that connect it to the app.
 
-------------------------------------------------------------------------
+## Architecture
 
-## 1. Providers / Models
+| Component | Active implementation |
+|---|---|
+| Text extraction | `pypdf` for PDFs, `docx2txt` for Word, UTF-8 for text |
+| Cleaning and chunking | Strip extracted text; `RecursiveCharacterTextSplitter`, 1,000 characters with 150 overlap |
+| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` through `HuggingFaceEmbeddings`; normalized 384D vectors |
+| Vector database | Qdrant Cloud collection `collix_vectors` |
+| Distance | Cosine |
+| LLM | Groq through LangChain `ChatGroq` |
+| Orchestration | LangGraph, prompt token budgeting, JSON and SSE responses |
 
-| Component | Choice | Notes |
-|---|---|---|
-| LLM (answer generation) | Groq — `llama-3.1-8b-instant` | Free tier, fast, sufficient for grounded Q&A |
-| Embeddings | `all-MiniLM-L6-v2` via `@xenova/transformers` (Transformers.js) | Runs in-process in Node, CPU-only, no external API cost, 384-dim vectors |
-| Vector store | FAISS (`faiss-node`), `IndexFlatIP` (cosine similarity via normalized vectors) | In-process, exact search, one index per group |
-| Metadata store | MongoDB collection (`EmbeddingChunk`) | Same DB already used elsewhere in the app — no separate persistence mechanism |
-| PDF parsing | `pdf-parse` or LangChain `PDFLoader` | Extracts raw text from uploaded PDFs |
-| Text splitting | LangChain `RecursiveCharacterTextSplitter` | ~1000 char chunks, ~200 overlap |
+The active implementation uses Qdrant Cloud. FAISS is not part of the active
+pipeline.
 
-**Why this stack:** everything runs inside the single Node/Express
-backend — no separate Python microservice, no extra container, no
-additional networking. Matches the "single backend service"
-architecture in the SRS. A standard `t2.micro`/`t3.micro` EC2 instance
-is sufficient — no GPU needed.
+## Ingestion
 
-------------------------------------------------------------------------
+1. The frontend uploads files to `POST /api/v1/groups/:groupId/documents`.
+2. The Express backend validates the user and group membership, stores the
+   source file with its configured storage provider, creates MongoDB document
+   metadata, and queues processing.
+3. The backend calls the AI service's `POST /ingest` with a shared
+   `AI_SERVICE_TOKEN`, the group and document IDs, and the source URL.
+4. The AI service downloads the source, extracts text, strips empty
+   whitespace, splits it into overlapping chunks, and embeds each chunk with
+   MiniLM. Each vector is checked for exactly 384 finite values.
+5. Each point has a deterministic UUIDv5 ID based on `groupId`, `documentId`,
+   `chunkIndex`, and a content hash. Payload includes `groupId`, `documentId`,
+   `chunkIndex`, `content`, source/filename, MIME type, and page when present.
+6. Qdrant receives points in bounded batches. If the complete upsert
+   succeeds, obsolete points for that same group and document are deleted.
+   Stable IDs allow safe retries; a failed upload leaves old points available
+   and a later retry can clean up partial new points.
+7. The backend stores vector IDs and processing metadata and moves the
+   document to `ready`; failures set `failed` with an error message.
 
-## 2. What FAISS Is and Is Not
+## Retrieval and response generation
 
-FAISS (Facebook AI Similarity Search) is a library for fast
-nearest-neighbor search over vectors. It is **not** a database:
+1. A user asks the group's AI. The Express backend verifies the authenticated
+   user's membership in the MongoDB group before calling the AI service.
+2. The backend sends the authorized group ID, question, recent group messages,
+   and workspace prompt over the authenticated service-to-service API.
+3. The AI service embeds the question with the same model and queries
+   `collix_vectors` using a required exact-match filter on `groupId`. It
+   applies the existing candidate limit and similarity threshold, then
+   returns the top context chunks.
+4. The existing LangGraph prompt builder combines global and workspace
+   instructions, recent messages, and retrieved document context. It trims
+   to the configured model budget and retries once after reducing context if
+   the provider rejects an oversized prompt.
+5. Groq generates the answer. The AI service returns answer text, confidence,
+   sources, and metadata (or streams thinking, deltas, and completion events).
+   The backend applies response policy, stores the AI reply as a group
+   message, and broadcasts it through Socket.IO.
 
-- It stores **only vectors**, each at a sequential integer position
-  (0, 1, 2, ...) assigned in insertion order.
-- It has **no concept of metadata** — no `groupId`, no text, no
-  timestamps. That must be tracked separately by the application.
-- `IndexFlatIP` (Inner Product) is used instead of `IndexFlatL2`: MiniLM
-  embeddings are normalized before storage and before search, so inner
-  product is equivalent to cosine similarity — this retrieves
-  noticeably better semantic matches than raw L2 distance for this
-  model. No training step is required (exact search, appropriate for a
-  class project's scale: a handful of groups, each with dozens to a
-  few hundred chunks).
+## Tenant isolation and authorization
 
-**Consequence:** every add/search operation must be paired with a
-metadata lookup, kept in sync by position. This is detailed in Section 4.
+- The browser never receives `QDRANT_API_KEY` or `AI_SERVICE_TOKEN`.
+- The AI HTTP endpoints used by the backend require the shared
+  `X-AI-Service-Token` header.
+- The Express backend checks group membership before every AI query.
+- Every Qdrant retrieval query includes `groupId` in a mandatory filter; an
+  empty tenant is rejected by the vector service.
+- Document vector deletion includes both `groupId` and `documentId` in its
+  Qdrant filter. The backend authorizes the deleting user before requesting
+  deletion.
+- The Qdrant `groupId` keyword payload index must have `is_tenant=true`.
+  This improves tenant-specific locality; the query filter remains required
+  for logical isolation.
 
-------------------------------------------------------------------------
+## Qdrant Cloud collection
 
-## 3. What the AI Is Aware Of
+The configured collection must use a single unnamed dense vector:
 
-Two complementary sources of context, both stored in the same
-group-isolated vector store, distinguished by a `sourceType` field:
+- Name: `collix_vectors`
+- Dimension: `384`
+- Distance: cosine
+- Datatype: float32
+- Payload tenant field: keyword `groupId`, with `is_tenant=true`
 
-### a) Uploaded documents (long-term reference material)
-- PDF → text → chunks → embeddings → FAISS
-- Metadata: `groupId`, `documentId`, `sourceType: "document"`, `filename`, `page`
+The AI service validates Qdrant credentials, connectivity, vector dimension,
+distance, and tenant index at startup. `GET /ready` reports Qdrant readiness.
+It does not create or replace the collection.
 
-### b) Group chat history (long-term conversational memory)
-- Every message, once saved, is embedded in the background (async, so
-  it doesn't block chat delivery) and stored the same way
-- Metadata: `groupId`, `messageId`, `sourceType: "message"`, `timestamp`
+Required `ai-service/.env` values:
 
-### c) Recent conversation (short-term continuity)
-- The last N messages (e.g. 15–20) are pulled directly from MongoDB
-  (NOT via vector search) and included in the prompt verbatim, so the
-  AI has immediate continuity with what was just said
-
-**Group isolation:** enforced structurally — one FAISS index per group,
-stored as a separate file, so there is no query path that could ever
-return another group's vectors.
-
-------------------------------------------------------------------------
-
-## 4. Exact Storage Design
-
-Two parallel stores, kept in sync by position, per group:
-
-### 4a. The FAISS index file
-- Path: `vectorstores/{groupId}.index`
-- Contains only the raw, L2-normalized vectors, in insertion order
-
-### 4b. The metadata store — MongoDB collection `EmbeddingChunk`
-Rather than a flat JSON file, metadata is stored in MongoDB (already
-part of the stack), one document per vector, with `position` matching
-the FAISS insertion order:
-
-```json
-{
-  "position": 0,
-  "text": "chunk text here...",
-  "groupId": "665f1a...",
-  "sourceType": "document",
-  "sourceId": "665f22...",
-  "filename": "strategy-notes.pdf",
-  "page": 3,
-  "timestamp": "2026-07-28T10:00:00Z"
-}
+```dotenv
+QDRANT_URL=https://your-cluster-id.region.cloud.qdrant.io
+QDRANT_API_KEY=your-qdrant-api-key
+QDRANT_COLLECTION=collix_vectors
+EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+AI_SERVICE_TOKEN=shared-random-secret
 ```
 
-Using MongoDB instead of a JSON file avoids manual file I/O for
-metadata and keeps a single persistence technology across the app.
+Set the same `AI_SERVICE_TOKEN` in `Server/.env`. Keep Qdrant credentials
+server-side and out of source control.
 
-### 4c. Exact steps to add a new chunk (document chunk or chat message)
+## Fresh Qdrant data
 
-1. Generate the embedding: `const vector = await embed(text);`
-   → returns a 384-length float array (MiniLM output)
-2. **Normalize the vector** (L2 normalize) so inner product = cosine
-   similarity: `const normalized = normalizeL2(vector);`
-3. Get the next position: `const position = faissIndex.ntotal();`
-4. Add the normalized vector to FAISS: `faissIndex.add(normalized);`
-5. Insert the matching metadata document into MongoDB, using the same
-   `position`, `filename`, and `page` where applicable
-6. Persist the FAISS index to disk (Section 6):
-   `faissIndex.write(`vectorstores/${groupId}.index`);`
-7. **Update the in-memory cache immediately** (Section 6) — do not wait
-   for the next lazy-load to pick up the new vector
+The Qdrant collection starts with no imported vectors. New document uploads
+are extracted, chunked, embedded, and indexed into Qdrant. There is no legacy
+vector import step; existing source documents can be uploaded again through
+the application when needed.
 
-**Critical invariant:** never delete or reorder entries independently
-of the FAISS index — position alignment is the only link between a
-vector and its metadata. If a chunk needs to be removed, rebuild both
-stores together rather than editing one in place.
+## Document lifecycle limitations
 
-------------------------------------------------------------------------
-
-## 5. Exact Retrieval Steps
-
-Given a user's question in a specific group:
-
-1. Load that group's index + metadata (from cache, or from disk/DB if
-   not yet cached — see Section 6)
-2. Embed the question and normalize it the same way as stored vectors:
-   `const qVector = normalizeL2(await embed(question));`
-3. Search FAISS for the k nearest vectors by inner product (k = 10
-   recommended as an initial candidate set):
-   ```js
-   const { scores, positions } = faissIndex.search(qVector, 10);
-   ```
-4. **Apply a similarity threshold** — discard any result below a chosen
-   cosine-similarity cutoff (e.g. 0.5, tune during testing):
-   ```js
-   const passing = positions.filter((_, i) => scores[i] >= THRESHOLD);
-   ```
-5. Take the top 4 of the passing results. **If none pass the
-   threshold, skip the LLM call and return directly:**
-   *"I couldn't find that information in this group's documents or
-   previous conversations."*
-6. Map the remaining positions to their metadata via MongoDB lookup
-7. Separately, fetch the last N (15–20) raw messages for this group
-   directly from MongoDB (chronological order, most recent last)
-8. Assemble the prompt (Section 7) using both retrieved chunks and the
-   recent raw messages
-9. Send the assembled prompt to Groq (`llama-3.1-8b-instant`)
-10. Return the generated answer to the user
-
-------------------------------------------------------------------------
-
-## 6. Persistence and Caching
-
-- **Lazy load per group:** load a group's FAISS index into memory only
-  on first access (not all groups at server startup), and cache it in
-  memory afterward — keeps memory usage proportional to active groups,
-  not total groups
-- **On server start (for a given group's first request):**
-  ```js
-  const faissIndex = IndexFlatIP.read(`vectorstores/${groupId}.index`);
-  ```
-  Metadata is queried from MongoDB directly per lookup (no separate
-  metadata cache file needed).
-- **Cache invalidation:** the in-memory FAISS index for a group must be
-  updated the moment a new vector is added for that group (Section 4c,
-  step 7) — never rely solely on the next lazy-load, or a user could
-  ask about a document they just uploaded and get a stale answer that
-  ignores it.
-- If a group has no existing index file yet (first document/message),
-  create a new empty `IndexFlatIP` sized to the embedding dimension
-  (384 for MiniLM)
-
-------------------------------------------------------------------------
-
-## 7. Prompt Template
-
-```
-You are the assistant for this group. Answer using ONLY the information
-provided below.
-
-- If the context is insufficient, say exactly: "I couldn't find that
-  information in this group's documents or previous conversations."
-- Never invent facts.
-- Never use outside knowledge.
-- Quote the source document or message where possible.
-
-Recent conversation:
-{last N raw messages, chronological}
-
-Relevant context from group documents and past discussion:
-{retrieved chunks text, joined}
-
-Question: {user question}
-```
-
-This template enforces the no-hallucination requirement (SRS FR5) and
-is what makes each group's AI feel grounded in that group's own
-material rather than a generic assistant.
-
-------------------------------------------------------------------------
-
-## 8. File Layout
-
-```
-/server/services/rag/
-  loader.js       → PDF → raw text
-  splitter.js     → text → chunks
-  embeddings.js   → text (chunk or message) → normalized 384-dim vector via MiniLM/Transformers.js
-  vectorStore.js  → create/load/save/add/search FAISS index (IndexFlatIP) + cache management, per group
-  metadataStore.js → MongoDB CRUD for EmbeddingChunk documents
-  chatIndexer.js  → embeds + stores each new message in the background after it's saved
-  qa.js           → orchestrates: retrieve chunks + threshold filter + fetch recent messages + assemble prompt + call Groq
-```
-
-------------------------------------------------------------------------
-
-## 9. Deployment / Docker Considerations
-
-- `faiss-node` is a **native C++ binary** (Node binding to Meta's FAISS
-  library), not pure JavaScript.
-- Prebuilt binaries cover Linux x64 — which matches a standard AWS EC2
-  instance, so no issue there.
-- **Docker base image:** use a non-slim Node image (e.g. `node:20`
-  rather than `node:20-slim`/`alpine`) unless you've confirmed the slim
-  image has the necessary build tools — slim/alpine images can lack
-  `node-gyp`/C++ build essentials needed if `faiss-node` falls back to
-  compiling from source.
-- **Test this early** — during initial local Docker builds, not for
-  the first time during the Days 5–6 CI/CD phase, since a broken native
-  module install is a harder failure to debug under deadline pressure.
-
-------------------------------------------------------------------------
-
-## 10. Cost / Performance Notes
-
-- Embeddings run locally (MiniLM/Transformers.js) — no per-call API
-  cost, safe to embed every chat message without budget concerns
-- Groq free tier is rate-limited per model (requests/min and
-  requests/day, applied at the organization level) — sufficient for
-  class-project demo traffic, but avoid rapid-fire repeated requests
-  during a live demo
-- Keep retrieval small (candidate set of 10, filtered down to top ~4 by
-  threshold, plus last ~15–20 messages) to stay within the ~5–10s AI
-  response target (SRS Section 4, Performance)
-
-------------------------------------------------------------------------
-
-## 11. Considered but Deferred to Capstone
-
-These were suggested during review and are technically valid
-improvements, but add complexity disproportionate to this project's
-scale (a solo build, ~1 week, a handful of groups with modest document
-counts). Revisit if/when this becomes the capstone project:
-
-- **Alternative embedding models** (e.g. BGE-small, BGE-M3, Nomic
-  Embed v2) — marginal retrieval-quality gains over MiniLM at the cost
-  of slower CPU inference and larger memory footprint; not worth it at
-  this scale.
-- **Hybrid retrieval (BM25 keyword search + vector search, merged and
-  deduplicated)** — valuable when exact terms, IDs, or filenames matter
-  across large/diverse document sets; adds a second index and merge
-  logic for a problem unlikely to surface in this project's demo.
-- **Reranking stage** (retrieve top 10 → rerank → top 3–5) — solves
-  noise in large candidate sets (thousands of chunks); at this scale
-  (tens to low hundreds of chunks total) the threshold filter already
-  achieves similar precision without an extra model/dependency.
-- **Token-based chunking** (vs. character-based) — modest quality gain,
-  requires adding a tokenizer dependency; character-based chunking is
-  simpler and sufficient at current document sizes.
-- **Extended document metadata** (`author`, `documentVersion`) — no
-  current feature consumes these fields; add only if/when versioning
-  or citation-by-author becomes an actual requirement.
-
-------------------------------------------------------------------------
-
-## 12. Other Open / Future Items
-
-- Recency weighting (favor newer similar chunks over older ones) —
-  cheap to add later since `timestamp` is already stored in metadata
-- Swapping FAISS for a hosted vector DB if scale grows beyond a solo
-  class project
-- Extracting the RAG module into a separate service if the project
-  grows into the capstone version
+- Reprocessing one document replaces its Qdrant chunks after a successful
+  upload.
+- Document deletion requests scoped Qdrant deletion before removing MongoDB
+  metadata. If Qdrant is unavailable, the backend keeps the document record
+  and returns an error so stale vectors are not silently orphaned.
+- Group deletion is not implemented in the backend. If group deletion is
+  added, it must delete that group's Qdrant points before deleting the group.
+- Source file storage still uses the configured ImageKit provider; Qdrant
+  migration does not change file storage.

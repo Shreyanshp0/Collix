@@ -9,6 +9,9 @@ dotenv.config();
 const PORT = process.env.PORT || 5000;
 
 async function startServer() {
+	if (!process.env.AI_SERVICE_TOKEN) {
+		throw new Error('AI_SERVICE_TOKEN is not defined');
+	}
 	await connectDatabase();
 	const httpServer = createServer(app);
 	initializeSocketServer(httpServer);

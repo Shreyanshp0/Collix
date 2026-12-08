@@ -1,76 +1,113 @@
 # Collix AI Service
 
-Standalone **FastAPI + LangChain + LangGraph** RAG microservice. It handles document ingestion, vector retrieval, token-budgeted prompt assembly, and Groq LLM generation (JSON + SSE streaming), leaving auth, MongoDB, and Socket.IO to the main backend.
+FastAPI RAG service for document ingestion and group-scoped retrieval. It
+uses `sentence-transformers/all-MiniLM-L6-v2` to create normalized 384D
+vectors, stores chunk vectors and payloads in Qdrant Cloud, and uses Groq for
+response generation.
 
 ## Architecture
 
 ```text
-Main Backend (Node/Express)
-   │
-   ├── POST /ingest            ──▶ app/rag_store.py (fetch → parse PDF/DOCX/TXT → split → embed → Chroma)
-   ├── POST /ask               ──▶ app/graph.py     (LangGraph StateGraph + SSE streaming via ChatGroq)
-   └── POST /workspace-prompt  ──▶ app/workspace_prompt.py (ChatGroq structured output)
+Backend (after verifying the requesting user's group membership)
+  ├── POST /ingest          → parse, clean, chunk, embed, Qdrant upsert
+  ├── POST /ask             → group-filtered Qdrant search → prompt → Groq
+  ├── POST /delete-document → group + document filtered Qdrant delete
+  └── POST /workspace-prompt → Groq structured output
 ```
 
-### LangGraph Flow (`/ask`)
+All backend-to-AI requests require the shared `AI_SERVICE_TOKEN`. The AI
+service never receives Qdrant credentials from the frontend. The Qdrant key
+is held only by this Python service.
 
-```text
-retrieve (Chroma similarity + threshold)
-   │
-   ▼
-build_prompt (GLOBAL_SYSTEM_PROMPT + workspacePrompt + tiktoken budget trim)
-   │
-   ▼
-generate (ChatGroq) ──[413 / prompt too large, first attempt]──▶ shrink_and_retry ──┐
-   │                                                                                 │
-   ▼                                                                                 │
-  END ◀──────────────────────────────────────────────────────────────────────────────┘
+The collection must be named `collix_vectors`, use one unnamed dense vector
+of 384 `float32` dimensions and cosine distance, and have a keyword payload
+index for `groupId` created with `is_tenant=true`. Startup validates the
+connection and collection configuration; it does not create or replace the
+collection. Qdrant's tenant index improves tenant locality, while the
+mandatory `groupId` query filter enforces application-level isolation.
+
+## Ingestion and retrieval
+
+Ingestion preserves the current parser and splitter: PDF/DOCX/TXT content is
+extracted, stripped, split into 1,000-character chunks with 150-character
+overlap, and embedded with the configured MiniLM model. Each Qdrant point
+stores `groupId`, `documentId`, `chunkIndex`, `content`, `source`/filename,
+and available MIME type and page metadata. UUIDv5 point IDs are derived from
+the group, document, chunk index, and content hash. Chunks are uploaded in
+batches. Reprocessing upserts new stable points and removes obsolete points
+for only that group and document after the upload succeeds.
+
+For every AI question, the backend first checks membership in MongoDB. The
+AI service embeds the question with the same model and queries Qdrant with a
+mandatory exact `groupId` filter, the configured candidate limit, and the
+existing similarity threshold. Retrieved payload content and metadata feed
+the existing prompt budget, citation, Groq, and SSE response pipeline.
+
+## Configuration
+
+Copy `ai-service/.env.example` to `ai-service/.env` and set:
+
+- `QDRANT_URL`, `QDRANT_API_KEY`, and `QDRANT_COLLECTION=collix_vectors`
+- `AI_SERVICE_TOKEN` — the same secret value configured in `Server/.env`
+- `GROQ_API_KEY`
+
+The server calls the Python service at `AI_SERVICE_URL=http://localhost:8000`.
+Keep the Qdrant URL and API key out of the frontend and source control.
+
+## Local development
+
+From the repository root:
+
+```bash
+cp -n ai-service/.env.example ai-service/.env
 ```
 
-### Files
+Configure the values above. Generate a backend-to-AI token, for example with
+`openssl rand -hex 32`, and put the same value in `Server/.env` and
+`ai-service/.env` as `AI_SERVICE_TOKEN`.
 
-- `app/main.py` — FastAPI routes (`/health`, `/ingest`, `/ask`, `/workspace-prompt`).
-- `app/graph.py` — LangGraph `StateGraph`, `tiktoken` prompt budgeting, and `stream_rag_ask` SSE generator.
-- `app/rag_store.py` — `HuggingFaceEmbeddings` (`sentence-transformers/all-MiniLM-L6-v2`), persistent `Chroma` store, `RecursiveCharacterTextSplitter`, and `pypdf` / `docx2txt` loaders.
-- `app/workspace_prompt.py` — Generates structured workspace persona prompts with `ChatGroq.with_structured_output`.
-- `app/config.py` — `pydantic-settings` config, `GLOBAL_SYSTEM_PROMPT`, and `MODEL_LIMITS`.
-
-## Run in Terminal (Local)
-
-### 1. Environment
+Install and start the service:
 
 ```bash
 cd ai-service
-cp .env.example .env   # skip if .env already exists; set GROQ_API_KEY
-```
-
-### 2. Install Dependencies (Python 3.12)
-
-Skip this if `.venv` is already set up.
-
-```bash
 python3.12 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### 3. Start the Server
+Liveness: `http://localhost:8000/health`
+
+Readiness (including Qdrant): `http://localhost:8000/ready`
+
+## Fresh vector data
+
+The configured Qdrant collection is used as the only vector store. New
+document uploads populate it from scratch; there is no vector import step.
+If documents need to be indexed, upload them through the application after
+the AI service is ready.
+
+Run the unit suite with:
 
 ```bash
-.venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
-### 4. Quick Check
+To also run a Qdrant Cloud integration round-trip, first configure the Qdrant
+environment values, then run:
 
 ```bash
-curl http://127.0.0.1:8000/health
+QDRANT_INTEGRATION=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-> Make sure `Server/.env` has `AI_SERVICE_URL=http://localhost:8000`.
+The integration test writes a temporary tenant/document and removes its
+points afterward.
 
-## Run with Docker Compose
+## Routes
 
-From the repo root (requires `.env.ai` and `.env.server`):
-
-```bash
-docker compose -f docker-compose.prod.yml up --build
-```
+- `GET /health` — process liveness
+- `GET /ready` — Qdrant connectivity and collection readiness
+- `POST /ingest` — authenticated backend ingestion
+- `POST /ask` — authenticated backend RAG query; JSON or SSE
+- `POST /delete-document` — authenticated scoped vector deletion
+- `POST /workspace-prompt` — authenticated backend persona generation

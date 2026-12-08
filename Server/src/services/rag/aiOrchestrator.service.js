@@ -141,7 +141,10 @@ export function createAiOrchestrator({
 
 			const resp = await fetch(`${AI_SERVICE_URL}/ask`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: {
+					'Content-Type': 'application/json',
+					'X-AI-Service-Token': process.env.AI_SERVICE_TOKEN || '',
+				},
 				body: JSON.stringify(payload),
 				signal: AbortSignal.timeout(AI_CONFIG.timeoutMs),
 			});

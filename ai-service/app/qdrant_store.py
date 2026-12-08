@@ -1,0 +1,252 @@
+import hashlib
+import math
+import uuid
+from functools import lru_cache
+from typing import Any
+
+from qdrant_client import QdrantClient, models
+
+from app.config import settings
+
+VECTOR_DIMENSION = 384
+TENANT_FIELD = "groupId"
+BATCH_SIZE = 64
+
+
+class QdrantConfigurationError(RuntimeError):
+    pass
+
+
+class QdrantUnavailableError(RuntimeError):
+    pass
+
+
+def _require_qdrant_settings() -> tuple[str, str, str]:
+    if not settings.qdrant_url or not settings.qdrant_api_key:
+        raise QdrantConfigurationError("QDRANT_URL and QDRANT_API_KEY must be configured")
+    if not settings.qdrant_collection:
+        raise QdrantConfigurationError("QDRANT_COLLECTION must be configured")
+    return settings.qdrant_url, settings.qdrant_api_key, settings.qdrant_collection
+
+
+@lru_cache(maxsize=1)
+def get_qdrant_client() -> QdrantClient:
+    url, api_key, _ = _require_qdrant_settings()
+    try:
+        return QdrantClient(url=url, api_key=api_key, timeout=10.0)
+    except Exception as exc:  # configuration/client construction errors
+        raise QdrantConfigurationError(f"Could not configure Qdrant client: {exc}") from exc
+
+
+def _collection_dimensions(collection_info: Any) -> tuple[int | None, str | None, str | None]:
+    vectors = collection_info.config.params.vectors
+    if isinstance(vectors, dict):
+        raise QdrantConfigurationError("Qdrant collection must use one unnamed dense vector")
+    size = getattr(vectors, "size", None)
+    distance = getattr(vectors, "distance", None)
+    datatype = getattr(vectors, "datatype", None)
+    distance_name = str(getattr(distance, "value", distance)).lower().split(".")[-1]
+    datatype_name = str(getattr(datatype, "value", datatype)).lower().split(".")[-1] if datatype else None
+    return size, distance_name, datatype_name
+
+
+def validate_collection(client: QdrantClient | None = None) -> None:
+    _, _, collection_name = _require_qdrant_settings()
+    qdrant = client or get_qdrant_client()
+    try:
+        info = qdrant.get_collection(collection_name=collection_name)
+    except Exception as exc:
+        raise QdrantUnavailableError(
+            f"Qdrant collection '{collection_name}' is unavailable: {exc}"
+        ) from exc
+
+    size, distance, datatype = _collection_dimensions(info)
+    if size != VECTOR_DIMENSION:
+        raise QdrantConfigurationError(
+            f"Collection '{collection_name}' has vector size {size}; expected {VECTOR_DIMENSION}"
+        )
+    if distance != "cosine":
+        raise QdrantConfigurationError(
+            f"Collection '{collection_name}' uses {distance}; expected cosine distance"
+        )
+    if datatype not in (None, "float32"):
+        raise QdrantConfigurationError(
+            f"Collection '{collection_name}' uses {datatype}; expected float32 vectors"
+        )
+
+    payload_schema = getattr(info, "payload_schema", None) or {}
+    tenant_index = payload_schema.get(TENANT_FIELD)
+    if tenant_index is None:
+        raise QdrantConfigurationError(
+            f"Collection '{collection_name}' needs a keyword payload index on {TENANT_FIELD}"
+        )
+    data_type = str(getattr(tenant_index, "data_type", "")).lower().split(".")[-1]
+    index_params = getattr(tenant_index, "params", None)
+    keyword_params = getattr(index_params, "keyword_index_params", None) or index_params
+    is_tenant = getattr(keyword_params, "is_tenant", None)
+    if data_type and data_type != "keyword":
+        raise QdrantConfigurationError(f"{TENANT_FIELD} payload index must be keyword type")
+    if is_tenant is not True:
+        raise QdrantConfigurationError(f"{TENANT_FIELD} payload index must enable is_tenant")
+
+
+def initialize_qdrant() -> None:
+    validate_collection()
+
+
+def close_qdrant_client() -> None:
+    if get_qdrant_client.cache_info().currsize:
+        get_qdrant_client().close()
+        get_qdrant_client.cache_clear()
+
+
+def check_qdrant_ready() -> bool:
+    try:
+        validate_collection()
+        return True
+    except (QdrantConfigurationError, QdrantUnavailableError):
+        return False
+
+
+def point_id_for_chunk(group_id: str, document_id: str, chunk_index: int, content: str) -> str:
+    content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    identity = f"collix:{group_id}:{document_id}:{chunk_index}:{content_hash}"
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
+
+
+def _validate_vector(vector: list[float]) -> list[float]:
+    if len(vector) != VECTOR_DIMENSION:
+        raise ValueError(
+            f"Embedding dimension mismatch: got {len(vector)}, expected {VECTOR_DIMENSION}"
+        )
+    if not all(math.isfinite(value) for value in vector):
+        raise ValueError("Embedding contains a non-finite value")
+    return [float(value) for value in vector]
+
+
+def _tenant_document_filter(group_id: str, document_id: str | None = None) -> models.Filter:
+    conditions = [
+        models.FieldCondition(key=TENANT_FIELD, match=models.MatchValue(value=str(group_id)))
+    ]
+    if document_id is not None:
+        conditions.append(
+            models.FieldCondition(key="documentId", match=models.MatchValue(value=str(document_id)))
+        )
+    return models.Filter(must=conditions)
+
+
+def _scroll_point_ids(client: QdrantClient, group_id: str, document_id: str) -> list[str | int]:
+    _, _, collection_name = _require_qdrant_settings()
+    point_ids: list[str | int] = []
+    offset = None
+    while True:
+        points, offset = client.scroll(
+            collection_name=collection_name,
+            scroll_filter=_tenant_document_filter(group_id, document_id),
+            limit=256,
+            offset=offset,
+            with_payload=False,
+            with_vectors=False,
+        )
+        point_ids.extend(point.id for point in points)
+        if offset is None:
+            return point_ids
+
+
+def upsert_document_chunks(
+    *,
+    group_id: str,
+    document_id: str,
+    chunks: list[dict[str, Any]],
+    embeddings: list[list[float]],
+) -> list[str]:
+    if not group_id or not document_id:
+        raise ValueError("group_id and document_id are required for vector insertion")
+    if len(chunks) != len(embeddings):
+        raise ValueError("Chunk and embedding counts do not match")
+
+    _, _, collection_name = _require_qdrant_settings()
+    point_ids: list[str] = []
+    points: list[models.PointStruct] = []
+
+    for chunk, vector in zip(chunks, embeddings):
+        content = str(chunk["content"])
+        index = int(chunk["chunkIndex"])
+        point_id = point_id_for_chunk(group_id, document_id, index, content)
+        point_ids.append(point_id)
+        payload = {
+            **chunk,
+            "groupId": str(group_id),
+            "documentId": str(document_id),
+            "content": content,
+        }
+        points.append(
+            models.PointStruct(id=point_id, vector=_validate_vector(vector), payload=payload)
+        )
+
+    # Upload in bounded batches. Stable IDs make retries safe after a partial upload.
+    try:
+        client = get_qdrant_client()
+        old_ids = set(_scroll_point_ids(client, group_id, document_id))
+        for start in range(0, len(points), BATCH_SIZE):
+            client.upsert(
+                collection_name=collection_name,
+                points=points[start : start + BATCH_SIZE],
+                wait=True,
+            )
+        stale_ids = old_ids.difference(point_ids)
+        if stale_ids:
+            client.delete(
+                collection_name=collection_name,
+                points_selector=models.PointIdsList(points=list(stale_ids)),
+                wait=True,
+            )
+    except Exception as exc:
+        raise QdrantUnavailableError(f"Qdrant document upsert failed: {exc}") from exc
+    return point_ids
+
+
+def delete_document_vectors(*, group_id: str, document_id: str) -> int:
+    if not group_id or not document_id:
+        raise ValueError("group_id and document_id are required for vector deletion")
+    _, _, collection_name = _require_qdrant_settings()
+    try:
+        client = get_qdrant_client()
+        old_ids = _scroll_point_ids(client, group_id, document_id)
+        if old_ids:
+            client.delete(
+                collection_name=collection_name,
+                points_selector=models.FilterSelector(
+                    filter=_tenant_document_filter(group_id, document_id)
+                ),
+                wait=True,
+            )
+        return len(old_ids)
+    except Exception as exc:
+        raise QdrantUnavailableError(f"Qdrant document deletion failed: {exc}") from exc
+
+
+def search_group_chunks(
+    *, group_id: str, query_vector: list[float], limit: int, score_threshold: float
+) -> list[dict[str, Any]]:
+    if not group_id:
+        raise ValueError("group_id is required for tenant-scoped retrieval")
+    _, _, collection_name = _require_qdrant_settings()
+    try:
+        client = get_qdrant_client()
+        response = client.query_points(
+            collection_name=collection_name,
+            query=_validate_vector(query_vector),
+            query_filter=_tenant_document_filter(group_id),
+            limit=limit,
+            score_threshold=score_threshold,
+            with_payload=True,
+            with_vectors=False,
+        )
+    except Exception as exc:
+        raise QdrantUnavailableError(f"Qdrant group search failed: {exc}") from exc
+
+    return [
+        {"payload": point.payload or {}, "score": float(point.score)}
+        for point in response.points
+    ]

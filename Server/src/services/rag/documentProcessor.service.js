@@ -11,7 +11,7 @@ const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').r
 function broadcastDocumentStatus({ documentId, groupId, status, metadata = {}, error = null }) {
 	const io = getIO();
 	if (io && groupId) {
-		io.to(`group:${groupId}`).emit(SOCKET_EVENTS.DOCUMENT_UPDATED, {
+		io.to(groupId.toString()).emit(SOCKET_EVENTS.DOCUMENT_UPDATED, {
 			id: documentId.toString(),
 			documentId: documentId.toString(),
 			groupId: groupId.toString(),
@@ -53,7 +53,10 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 
 			const resp = await fetch(`${AI_SERVICE_URL}/ingest`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: {
+					'Content-Type': 'application/json',
+					'X-AI-Service-Token': process.env.AI_SERVICE_TOKEN || '',
+				},
 				body: JSON.stringify({
 					documentId: document._id.toString(),
 					groupId: document.group.toString(),
