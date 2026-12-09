@@ -1,4 +1,4 @@
-import { AlertCircle, RefreshCw, Smile, ThumbsUp } from 'lucide-react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import useAuth from '../../hooks/useAuth.jsx';
 import useSocket from '../../hooks/useSocket.jsx';
@@ -9,6 +9,7 @@ const BOTTOM_THRESHOLD = 100; // px threshold for smart scroll
 
 import AIMessage from './AIMessage.jsx';
 import CapabilityDeniedCard from './CapabilityDeniedCard.jsx';
+import EmptyIllustration from '../common/EmptyIllustration.jsx';
 
 function formatTime(isoString) {
   if (!isoString) return '';
@@ -189,7 +190,8 @@ function MessageList({
             </div>
           ) : error ? (
             /* Error State with Retry Button */
-            <div className="flex flex-col items-center justify-center rounded-md border-2 border-red-500/40 bg-red-500/10 p-6 text-center shadow-panel">
+            <div className="flex flex-col items-center justify-center rounded-lg border border-red-500/40 bg-red-500/10 p-6 text-center shadow-panel">
+              <EmptyIllustration kind="error" className="h-20" />
               <AlertCircle className="h-8 w-8 text-red-400" />
               <p className="mt-2 text-sm font-bold uppercase tracking-[0.12em] text-red-400">{error}</p>
               <button
@@ -203,8 +205,10 @@ function MessageList({
             </div>
           ) : messages.length === 0 ? (
             /* Empty Conversation State */
-            <div className="border-2 border-border bg-[#0f131b] px-4 py-6 text-center text-sm leading-6 text-secondaryText">
-              No messages yet in this group. Start the conversation!
+            <div className="flex flex-col items-center px-4 py-8 text-center">
+              <EmptyIllustration kind="conversation" />
+              <h2 className="mt-1 font-serif text-xl font-medium text-primaryText">A fresh page for this team</h2>
+              <p className="mt-1 max-w-sm text-sm leading-6 text-secondaryText">Start the conversation below. Shared documents and research can join in as you go.</p>
             </div>
           ) : (
             /* Message List Items */
@@ -247,7 +251,7 @@ function MessageList({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-3">
-                          <p className="text-sm font-black uppercase tracking-[0.12em] text-groupBlue">
+                          <p className="text-sm font-semibold text-primaryText">
                             {authorName}
                           </p>
                           <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-secondaryText">
@@ -255,22 +259,8 @@ function MessageList({
                           </span>
                           <ReadReceipt readBy={item.meta?.readBy || []} isOwnMessage={isOwnMessage} />
                         </div>
-                        <div className="mt-1 inline-block max-w-[720px] border-2 border-border bg-[#11161f] px-3 py-2 text-sm leading-6 text-primaryText shadow-[4px_4px_0px_0px_#000]">
+                        <div className="message-copy mt-1 inline-block rounded-md bg-surface-subtle/70 px-3 py-2">
                           {item.message}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 opacity-0 transition-opacity duration-175 group-hover:opacity-100 group-focus-within:opacity-100">
-                          <button
-                            type="button"
-                            className="flex h-7 w-7 items-center justify-center border border-border bg-background text-secondaryText"
-                          >
-                            <ThumbsUp className="h-3.5 w-3.5" strokeWidth={2.25} />
-                          </button>
-                          <button
-                            type="button"
-                            className="flex h-7 w-7 items-center justify-center border border-border bg-background text-secondaryText"
-                          >
-                            <Smile className="h-3.5 w-3.5" strokeWidth={2.25} />
-                          </button>
                         </div>
                       </div>
                     </div>
@@ -293,7 +283,7 @@ function MessageList({
             scrollToBottom('smooth');
           }}
         >
-          ↓ {newMessageCount} New Message{newMessageCount > 1 ? 's' : ''}
+          {newMessageCount} new message{newMessageCount > 1 ? 's' : ''}
         </button>
       )}
     </div>

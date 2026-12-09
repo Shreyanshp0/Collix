@@ -1,4 +1,4 @@
-import { Activity, Hash, FileText, Users } from 'lucide-react';
+import { Activity, FileText, Menu, PanelRight, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -15,7 +15,7 @@ import DocumentList from '../components/documents/DocumentList.jsx';
 import DocumentUpload from '../components/documents/DocumentUpload.jsx';
 import AddMemberForm from '../components/groups/AddMemberForm.jsx';
 import GroupDetailsPanel from '../components/groups/GroupDetailsPanel.jsx';
-import MemberList from '../components/groups/MemberList.jsx';
+import WorkspaceContextPanel from '../components/groups/WorkspaceContextPanel.jsx';
 import Modal from '../components/shared/Modal.jsx';
 
 function GroupChatPage() {
@@ -32,6 +32,9 @@ function GroupChatPage() {
   const [isDocumentsModalOpen, setIsDocumentsModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const [contextOpen, setContextOpen] = useState(() => window.matchMedia('(min-width: 1280px)').matches);
+  const [contextTab, setContextTab] = useState('assistant');
+  const [isWorkspaceNavOpen, setIsWorkspaceNavOpen] = useState(false);
 
   const {
     documents,
@@ -268,15 +271,15 @@ function GroupChatPage() {
     fetchGroupDetails();
   }, [fetchGroupDetails]);
 
-  const gridColsClass = detailsCollapsed
-    ? 'xl:grid-cols-[64px_minmax(0,1fr)_minmax(260px,18%)]'
-    : 'xl:grid-cols-[minmax(260px,18%)_minmax(0,1fr)_minmax(260px,18%)]';
+  const gridColsClass = contextOpen
+    ? (detailsCollapsed ? 'xl:grid-cols-[64px_minmax(0,1fr)_300px]' : 'xl:grid-cols-[minmax(230px,260px)_minmax(0,1fr)_300px]')
+    : (detailsCollapsed ? 'xl:grid-cols-[64px_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(230px,260px)_minmax(0,1fr)]');
 
   const groupDisplayName = group?.name || groupId?.replace(/-/g, ' ') || 'Group Chat';
 
   return (
-    <div className="h-full overflow-hidden">
-      <div className={`grid h-full grid-cols-1 gap-2 overflow-hidden ${gridColsClass}`}>
+    <div className="relative h-[calc(100vh-104px)] min-h-[540px] overflow-hidden">
+      <div className={`grid h-full grid-cols-1 gap-3 overflow-hidden ${gridColsClass}`}>
         {detailsCollapsed ? (
           <aside className="hidden xl:flex min-h-0 w-16 flex-col items-center gap-3 px-1 py-3">
             <button
@@ -287,10 +290,10 @@ function GroupChatPage() {
             >
               {groupDisplayName.charAt(0)}
             </button>
-            <button type="button" className="flex h-12 w-12 items-center justify-center rounded-sm border-2 border-border bg-background text-primaryText">
+            <button type="button" onClick={() => setIsDocumentsModalOpen(true)} className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-surface text-primaryText" aria-label="Open shared documents">
               <FileText className="h-4 w-4" strokeWidth={2.25} />
             </button>
-            <button type="button" className="flex h-12 w-12 items-center justify-center rounded-sm border-2 border-border bg-background text-primaryText">
+            <button type="button" onClick={() => { setContextTab('members'); setContextOpen(true); }} className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-surface text-primaryText" aria-label="Open workspace members">
               <Users className="h-4 w-4" strokeWidth={2.25} />
             </button>
           </aside>
@@ -304,27 +307,32 @@ function GroupChatPage() {
               documents={documents}
               members={members}
               onOpenDocuments={() => setIsDocumentsModalOpen(true)}
+              onShowAssistant={() => { setContextTab('assistant'); setContextOpen(true); }}
+              onShowMembers={() => { setContextTab('members'); setContextOpen(true); }}
             />
           </aside>
         )}
 
         <main className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-          <section className="dashboard-shell noise-panel accent-purple flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-3 py-1">
-              <div className="flex h-8 w-8 items-center justify-center border-2 border-border bg-groupBlue text-primaryText">
-                <Hash className="h-3.5 w-3.5" strokeWidth={2.25} />
+          <section id="conversation" className="dashboard-shell flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex min-h-[58px] flex-wrap items-center gap-3 border-b border-border px-3 sm:px-4">
+              <div className="min-w-0 flex-1">
+                <p className="section-label">WORKSPACE CONVERSATION</p>
+                <h1 className="truncate text-[16px] font-semibold tracking-[-0.02em] text-primaryText">{loading ? 'Loading workspace…' : groupDisplayName}</h1>
               </div>
-              <div className="min-w-0 flex-1 border-2 border-border bg-[#0f131b] px-3 py-2 shadow-group">
-                <p className="truncate text-base font-black uppercase tracking-[0.14em] text-primaryText">
-                  {loading ? 'Loading workspace...' : groupDisplayName}
-                </p>
+              <div className="hidden items-center gap-2 text-xs text-secondaryText sm:flex">
+                <Activity className={`h-3.5 w-3.5 ${isConnected ? 'text-presenceGreen' : 'text-secondaryText'}`} aria-hidden="true" />
+                <span>{isConnected ? 'Connected' : 'Reconnecting'}</span>
               </div>
-              <div className="hidden items-center gap-2 border-2 border-border bg-[#0f131b] px-2 py-1.5 lg:flex">
-                <Activity className="h-4 w-4 text-presenceGreen" strokeWidth={2.25} />
-                <span className="text-xs font-black uppercase tracking-[0.18em] text-presenceGreen">
-                  {isConnected ? 'Live WSS' : 'Connecting...'}
-                </span>
-              </div>
+              <button type="button" onClick={() => setIsWorkspaceNavOpen(true)} className="quiet-button border border-border bg-surface xl:hidden" aria-label="Open workspace navigation">
+                <Menu className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">Workspace</span>
+              </button>
+              <button type="button" onClick={() => setIsDocumentsModalOpen(true)} className="quiet-button border border-border bg-surface" aria-label="Open shared documents">
+                <FileText className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">Files</span><span className="text-xs text-secondaryText">{documents.length}</span>
+              </button>
+              <button type="button" onClick={() => setContextOpen((current) => !current)} className={`quiet-button border border-border ${contextOpen ? 'bg-surface-subtle text-primaryText' : 'bg-surface'}`} aria-expanded={contextOpen} aria-label={contextOpen ? 'Close workspace context panel' : 'Open workspace context panel'}>
+                <PanelRight className="h-4 w-4" aria-hidden="true" /><span className="hidden sm:inline">Context</span>
+              </button>
             </div>
 
             <MessageList
@@ -349,7 +357,7 @@ function GroupChatPage() {
               <div className="shrink-0 px-3 pb-1">
                 <div className="flex items-center gap-2 rounded-sm border border-aiPurple/50 bg-[#12101b] px-3 py-1.5 text-xs text-aiPurple font-bold">
                   <div className="h-3 w-3 animate-spin rounded-full border-2 border-aiPurple border-t-transparent" />
-                  <span>🤖 Collix AI is analyzing knowledge base & writing answer...</span>
+                  <span>Collix is reviewing the shared context…</span>
                 </div>
               </div>
             )}
@@ -365,25 +373,9 @@ function GroupChatPage() {
           </section>
         </main>
 
-        <aside className="hidden xl:flex min-h-0 min-w-0 flex-col">
-          <section className="dashboard-shell noise-panel flex min-h-0 flex-1 flex-col px-2 py-3">
-            <div className="border-b border-border/40 pb-3">
-              <p className="section-label text-aiPurple">
-                03 Active Members ({members.length})
-              </p>
-              <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.18em] text-secondaryText">
-                Presence
-              </p>
-            </div>
-            <div className="mt-3 min-h-0 flex-1 pr-2">
-              <div className="scroll-panel h-full overflow-y-auto">
-                <MemberList members={members} />
-              </div>
-            </div>
-            <div className="mt-2 shrink-0">
-              <AddMemberForm groupId={groupId} onMemberAdded={fetchGroupDetails} />
-            </div>
-          </section>
+        <aside className={`${contextOpen ? 'absolute inset-y-2 right-0 z-20 flex w-[min(92vw,340px)] flex-col shadow-xl xl:relative xl:inset-auto xl:z-auto xl:w-auto xl:shadow-none' : 'hidden'} min-h-0 min-w-0`}>
+          <WorkspaceContextPanel tab={contextTab} onTabChange={setContextTab} members={members} documents={documents} onAskAi={handleAskAi} aiLoading={aiLoading} />
+          {contextTab === 'members' && <div className="mt-2 rounded-lg border border-border bg-surface p-3"><AddMemberForm groupId={groupId} onMemberAdded={fetchGroupDetails} /></div>}
         </aside>
       </div>
 
@@ -412,6 +404,21 @@ function GroupChatPage() {
               enableControls
             />
           </div>
+        </Modal>
+      )}
+
+      {isWorkspaceNavOpen && (
+        <Modal isOpen onClose={() => setIsWorkspaceNavOpen(false)} size="md" sectionLabel="WORKSPACE NAVIGATION" title={groupDisplayName}>
+          <GroupDetailsPanel
+            activeGroupId={groupId}
+            group={group}
+            loading={loading}
+            documents={documents}
+            members={members}
+            onOpenDocuments={() => { setIsWorkspaceNavOpen(false); setIsDocumentsModalOpen(true); }}
+            onShowAssistant={() => { setIsWorkspaceNavOpen(false); setContextTab('assistant'); setContextOpen(true); }}
+            onShowMembers={() => { setIsWorkspaceNavOpen(false); setContextTab('members'); setContextOpen(true); }}
+          />
         </Modal>
       )}
     </div>

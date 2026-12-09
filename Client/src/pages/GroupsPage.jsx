@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Users } from 'lucide-react';
+import { Plus, Search, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import groupsApi from '../api/groups.api.js';
 import GroupList from '../components/groups/GroupList.jsx';
@@ -7,6 +7,7 @@ import CreateGroupForm from '../components/groups/CreateGroupForm.jsx';
 import Modal from '../components/shared/Modal.jsx';
 import BrowseGroupsContent from '../components/groups/BrowseGroupsContent.jsx';
 import LoadingSpinner from '../components/common/LoadingSpinner.jsx';
+import EmptyIllustration from '../components/common/EmptyIllustration.jsx';
 
 function GroupsPage() {
   const [groups, setGroups] = useState([]);
@@ -43,77 +44,69 @@ function GroupsPage() {
   }, [groups, search]);
 
   return (
-    <div className="h-full flex flex-col gap-4">
-      <header className="flex flex-wrap items-start justify-between gap-4">
+    <div className="flex h-full min-h-0 flex-col gap-5 sm:gap-7">
+      <header className="flex flex-wrap items-end justify-between gap-5 border-b border-border pb-5 sm:pb-7">
         <div>
-          <p className="section-label">MY GROUPS</p>
-          <h1 className="mt-2 text-2xl font-black uppercase tracking-[0.12em] text-primaryText">My Groups</h1>
-          <div className="mt-3 flex items-center gap-3 text-sm text-secondaryText">
-            <span>{groups.length} Active Workspaces</span>
+          <p className="section-label">YOUR COLLABORATION SPACES</p>
+          <h1 className="mt-2 font-serif text-3xl font-medium tracking-[-0.04em] text-primaryText sm:text-[38px]">Your workspaces</h1>
+          <div className="mt-2 flex items-center gap-3 text-sm text-secondaryText">
+            <span>{groups.length} {groups.length === 1 ? 'workspace' : 'workspaces'}</span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex items-center rounded-md border-2 border-border bg-background px-3 py-2">
-            <Search className="h-4 w-4 text-secondaryText" />
+        <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
+          <label className="relative flex min-h-10 w-full items-center rounded-md border border-border bg-surface px-3 sm:w-64">
+            <Search className="h-4 w-4 shrink-0 text-secondaryText" aria-hidden="true" />
             <input
               aria-label="Search your groups"
-              placeholder="Search your groups..."
+              placeholder="Find a workspace"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="ml-2 w-48 bg-transparent text-sm outline-none sm:w-64"
+              className="ml-2 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-secondaryText"
             />
-          </div>
+          </label>
 
           <button type="button" className="brutal-button" onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4 text-groupBlue" />
-            <span className="ml-2">Create</span>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Create workspace</span>
           </button>
 
-          <button type="button" className="rounded-md border-2 border-border bg-background px-3 py-2 text-sm font-bold uppercase tracking-[0.12em]" onClick={() => setBrowseOpen(true)}>
+          <button type="button" className="quiet-button border border-border bg-surface" onClick={() => setBrowseOpen(true)}>
             Browse
           </button>
         </div>
       </header>
 
-      <section className="flex-1 overflow-hidden">
-        <div className="h-full overflow-y-auto">
+      <section className="min-h-0 flex-1 overflow-hidden">
+        <div className="h-full overflow-y-auto pr-1">
           {loading ? (
             <LoadingSpinner />
           ) : filtered.length > 0 ? (
             <GroupList groups={filtered} />
           ) : (
-            <div className="flex h-64 flex-col items-center justify-center rounded-md border-2 border-border bg-surface p-8 text-center shadow-panel">
-              <Users className="h-12 w-12 text-secondaryText" strokeWidth={1.5} />
-              <h2 className="mt-4 text-xl font-bold uppercase tracking-[0.14em] text-primaryText">
-                {search ? 'No Matching Groups Found' : 'No Groups Joined Yet'}
+            <div className="flex min-h-[340px] flex-col items-center justify-center px-5 py-10 text-center">
+              <EmptyIllustration kind={search ? 'search' : 'workspace'} />
+              <p className="section-label mt-2">{search ? 'NO MATCHES' : 'A PLACE FOR SHARED WORK'}</p>
+              <h2 className="mt-2 font-serif text-2xl font-medium tracking-[-0.03em] text-primaryText">
+                {search ? 'Nothing found for that search' : 'Your next workspace starts here'}
               </h2>
-              <p className="mt-2 max-w-md text-sm text-secondaryText">
+              <p className="mt-2 max-w-md text-sm leading-6 text-secondaryText">
                 {search
                   ? 'Try searching with a different keyword.'
-                  : 'Create a new group workspace or browse existing public groups to collaborate.'}
+                  : 'Bring your team, shared documents and conversations together in one considered space.'}
               </p>
-              <div className="mt-6 flex gap-4">
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
                 <button type="button" className="brutal-button" onClick={() => setCreateOpen(true)}>
-                  Create Group
+                  Create a workspace <ArrowRight className="h-4 w-4" />
                 </button>
-                <button type="button" className="rounded-md border-2 border-border bg-background px-4 py-2 text-sm font-bold uppercase tracking-[0.12em]" onClick={() => setBrowseOpen(true)}>
-                  Browse Groups
+                <button type="button" className="quiet-button border border-border bg-surface" onClick={() => setBrowseOpen(true)}>
+                  Browse public spaces
                 </button>
               </div>
             </div>
           )}
         </div>
       </section>
-
-      <footer className="flex items-center justify-center gap-4 pt-2">
-        <button type="button" className="text-sm text-secondaryText hover:text-primaryText" onClick={() => setCreateOpen(true)}>
-          + Create Group
-        </button>
-        <button type="button" className="text-sm text-secondaryText hover:text-primaryText" onClick={() => setBrowseOpen(true)}>
-          Browse Public Groups
-        </button>
-      </footer>
 
       <Modal
         isOpen={createOpen}

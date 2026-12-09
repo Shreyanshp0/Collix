@@ -18,11 +18,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             position="top-right"
             toastOptions={{
               style: {
-                border: '2px solid #F4F4F6',
-                borderRadius: '6px',
-                background: '#14161D',
-                color: '#FFFFFF',
-                boxShadow: '4px 4px 0 0 #F4F4F6',
+                border: '1px solid var(--line)',
+                borderRadius: '8px',
+                background: 'var(--surface-raised)',
+                color: 'var(--ink)',
+                boxShadow: '0 8px 24px rgb(37 39 34 / 10%)',
               },
             }}
           />

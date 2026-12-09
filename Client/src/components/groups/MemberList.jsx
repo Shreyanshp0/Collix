@@ -1,52 +1,32 @@
 import { Circle } from 'lucide-react';
 
-const statusClasses = {
-  online: 'text-presenceGreen',
-  away: 'text-warning',
-  offline: 'text-secondaryText',
-};
+const statusClasses = { online: 'text-presenceGreen', away: 'text-warning', offline: 'text-secondaryText' };
 
 function MemberList({ members = [] }) {
+  if (!members.length) return <p className="py-3 text-sm text-secondaryText">No members to show yet.</p>;
+
   return (
-    <div className="w-full space-y-2">
+    <ul className="w-full divide-y divide-border">
       {members.map((member) => {
         const userObj = member.user || member;
         const name = userObj.name || userObj.username || member.name || 'Member';
-        const role = member.role || 'MEMBER';
+        const role = member.role || 'Member';
         const status = (member.status || userObj.status || 'offline').toLowerCase();
         const statusClass = statusClasses[status] || statusClasses.offline;
-
         return (
-          <div
-            key={member.id || userObj.id || name}
-            className="flex w-full flex-col gap-2 rounded-sm border-2 border-border bg-[#0f131b] px-2 py-2"
-          >
-            <div className="flex items-start gap-3">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-border bg-background text-xs font-black uppercase text-primaryText">
-                {name.charAt(0)}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-black uppercase tracking-[0.08em] text-primaryText">
-                  {name}
-                </p>
-                <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.14em] text-secondaryText">{role}</p>
-              </div>
-              <div className="shrink-0 ml-2">
-                <span className="whitespace-nowrap rounded-sm border-2 border-border px-2 py-1 text-[9px] font-black uppercase tracking-[0.14em] text-primaryText">
-                  {role}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center justify-start gap-2 text-[10px] font-bold uppercase tracking-[0.14em]">
-              <span className={`${statusClass} flex items-center gap-1`}>
-                <Circle className={`h-2.5 w-2.5 fill-current ${statusClass}`} strokeWidth={2.25} />
-                <span className="truncate">{status}</span>
-              </span>
-            </div>
-          </div>
+          <li key={member.id || userObj.id || name} className="flex items-center gap-3 py-3 first:pt-1">
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-xs font-semibold text-primaryText">
+              {name.charAt(0).toUpperCase()}
+              <Circle className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 fill-current ${statusClass}`} stroke="var(--surface)" strokeWidth={3} aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-primaryText">{name}</span>
+              <span className="mt-0.5 block text-xs capitalize text-secondaryText">{role.toLowerCase()} · {status}</span>
+            </span>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 

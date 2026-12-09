@@ -1,4 +1,4 @@
-import { ExternalLink, Copy, Check } from 'lucide-react';
+import { ExternalLink, Copy, Check, FileText } from 'lucide-react';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
 import Modal from '../shared/Modal.jsx';
@@ -49,7 +49,7 @@ function SourceDrawer({ isOpen, onClose, source, documents = [] }) {
         <div className="rounded-sm border-2 border-border bg-[#0f131b] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-sm font-black uppercase tracking-[0.1em] text-primaryText truncate">
-              📄 {docName}
+              <span className="inline-flex items-center gap-2"><FileText className="h-4 w-4" aria-hidden="true" />{docName}</span>
             </h4>
             {similarityScorePercent && (
               <span className="rounded-sm border border-aiPurple bg-aiPurple/10 px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.14em] text-aiPurple">

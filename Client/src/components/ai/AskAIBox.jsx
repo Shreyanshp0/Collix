@@ -1,4 +1,4 @@
-import { SendHorizontal } from 'lucide-react';
+import { FileText, SendHorizontal, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import useSocket from '../../hooks/useSocket.jsx';
@@ -214,10 +214,10 @@ function AskAIBox({ onUploadDocuments, onAddDocuments, onOpenDocuments, onAskAi,
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {attachedFiles.map((f) => (
             <div key={f.id} className="flex items-center gap-2 rounded-sm border-2 border-border bg-[#0f131b] px-2 py-1 text-xs font-bold uppercase tracking-[0.12em]">
-              <span>📄</span>
+              <FileText className="h-4 w-4 shrink-0 text-secondaryText" aria-hidden="true" />
               <span className="max-w-[160px] truncate">{f.name}</span>
               <span className="text-groupBlue">{uploadProgressMap[f.id] === 100 ? 'READY' : `${uploadProgressMap[f.id] ?? 0}%`}</span>
-              <button type="button" onClick={() => handleRemoveAttachment(f.id)} className="ml-1 text-secondaryText">✕</button>
+              <button type="button" onClick={() => handleRemoveAttachment(f.id)} className="quiet-button h-8 w-8 p-0" aria-label={`Remove ${f.name}`}><X className="h-4 w-4" aria-hidden="true" /></button>
             </div>
           ))}
         </div>

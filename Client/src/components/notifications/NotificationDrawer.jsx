@@ -1,5 +1,6 @@
 import { Bell, CheckCheck, X } from 'lucide-react';
 import NotificationItem from './NotificationItem.jsx';
+import EmptyIllustration from '../common/EmptyIllustration.jsx';
 
 const CATEGORIES = [
   { id: null, label: 'All' },
@@ -23,16 +24,16 @@ export default function NotificationDrawer({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-background/80 backdrop-blur-sm">
-      <div className="flex h-full w-full max-w-md flex-col border-l-2 border-border bg-[#0b0e14] shadow-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end bg-ink/25">
+      <div className="flex h-full w-full max-w-md flex-col border-l border-border bg-surface shadow-xl">
         {/* Drawer Header */}
         <div className="flex items-center justify-between border-b border-border/40 px-4 py-3">
           <div className="flex items-center gap-2">
-            <Bell className="h-5 w-5 text-groupBlue" strokeWidth={2.25} />
+              <Bell className="h-5 w-5 text-groupBlue" strokeWidth={1.8} />
             <div>
-              <p className="section-label text-groupBlue">04 NOTIFICATION CENTER</p>
-              <h3 className="text-sm font-black uppercase tracking-[0.1em] text-primaryText">
-                Activity & Alerts
+              <p className="section-label">UPDATES</p>
+              <h3 className="font-serif text-lg font-medium text-primaryText">
+                Activity and alerts
               </h3>
             </div>
           </div>
@@ -49,7 +50,7 @@ export default function NotificationDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-sm border-2 border-border bg-background text-primaryText"
+              className="quiet-button h-9 w-9 p-0"
             >
               <X className="h-4 w-4" />
             </button>
@@ -85,9 +86,9 @@ export default function NotificationDrawer({
             </div>
           ) : notifications.length === 0 ? (
             <div className="flex h-48 flex-col items-center justify-center gap-2 text-center text-secondaryText">
-              <Bell className="h-8 w-8 opacity-40" />
-              <p className="text-xs font-bold uppercase tracking-[0.1em]">No notifications</p>
-              <p className="text-[11px]">You&apos;re all caught up!</p>
+              <EmptyIllustration kind="conversation" className="h-24" />
+              <p className="font-serif text-lg text-primaryText">You’re all caught up</p>
+              <p className="text-sm">No new notifications.</p>
             </div>
           ) : (
             notifications.map((notification) => (

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
+import { Bot, ChevronDown, ChevronUp, FileText, HelpCircle } from 'lucide-react';
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import Modal from '../shared/Modal.jsx';
@@ -42,17 +42,17 @@ function AIMessage({ messageItem, documents = [] }) {
   return (
     <div
       data-message-id={messageItem.id || messageItem._id}
-      className="ml-2 w-full max-w-full rounded-sm border-2 border-aiPurple bg-[#12101b] p-3.5 shadow-ai overflow-hidden"
+      className="ml-2 w-full max-w-full overflow-hidden rounded-lg border border-accent/35 bg-surface-raised p-4"
       style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}
     >
       {/* AI Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-aiPurple/30 pb-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-aiPurple bg-background text-aiPurple font-black text-sm">
-            🤖
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+            <Bot className="h-4 w-4" aria-hidden="true" />
           </div>
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <p className="text-sm font-black uppercase tracking-[0.12em] text-aiPurple truncate">
+            <p className="text-sm font-semibold text-accent truncate">
               {messageItem.author?.name || meta.displayName || 'Collix AI'}
             </p>
             <span className="rounded-sm border border-aiPurple px-1.5 py-0.5 text-[9px] font-black uppercase tracking-[0.16em] text-aiPurple shrink-0">
@@ -90,7 +90,7 @@ function AIMessage({ messageItem, documents = [] }) {
       </div>
 
       {/* Render Markdown Content */}
-      <div className="prose prose-invert max-w-full mt-3 text-sm leading-6 text-primaryText font-sans space-y-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:text-base [&_h1]:font-black [&_h2]:text-sm [&_h2]:font-bold [&_code]:bg-background [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_pre]:bg-background [&_pre]:p-3 [&_pre]:rounded [&_pre]:border [&_pre]:border-border [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-border [&_th]:p-2 [&_td]:border [&_td]:border-border [&_td]:p-2">
+      <div className="prose prose-invert max-w-full mt-3 text-sm leading-6 text-primaryText font-sans space-y-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:font-semibold [&_code]:bg-background [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_pre]:bg-background [&_pre]:p-3 [&_pre]:rounded [&_pre]:border [&_pre]:border-border [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-border [&_th]:p-2 [&_td]:border [&_td]:border-border [&_td]:p-2">
         <ReactMarkdown>{textContent}</ReactMarkdown>
       </div>
 
@@ -115,7 +115,7 @@ function AIMessage({ messageItem, documents = [] }) {
                   onClick={() => setSelectedSource(src)}
                   className="flex items-center gap-1 rounded-sm border border-aiPurple/60 bg-aiPurple/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-primaryText hover:bg-aiPurple/30 transition-colors text-left"
                 >
-                  <span>📄 {src.name || src.filename || 'Document'}</span>
+                  <span className="inline-flex items-center gap-1.5"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{src.name || src.filename || 'Document'}</span>
                   {src.page ? <span className="text-secondaryText">• Page {src.page}</span> : null}
                   {src.chunk != null ? <span className="text-secondaryText">(Chunk {src.chunk})</span> : null}
                 </button>
@@ -169,7 +169,7 @@ function AIMessage({ messageItem, documents = [] }) {
                   <div key={idx} className="rounded-sm border-2 border-border bg-[#0f131b] p-3">
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <span className="text-xs font-black uppercase tracking-[0.1em] text-groupBlue">
-                        📄 {src.name || src.filename} {src.page ? `• Page ${src.page}` : ''} {src.chunk != null ? `(Chunk ${src.chunk})` : ''}
+                        {src.name || src.filename} {src.page ? `· Page ${src.page}` : ''} {src.chunk != null ? `(Chunk ${src.chunk})` : ''}
                       </span>
                       {typeof src.similarityScore === 'number' && (
                         <span className="text-[10px] font-mono font-bold text-aiPurple">

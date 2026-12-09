@@ -1,4 +1,4 @@
-import { ChevronDown, LogOut, Settings, User } from 'lucide-react';
+import { ChevronDown, LogOut } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAuth from '../../hooks/useAuth.jsx';
@@ -112,37 +112,7 @@ export default function UserDropdown() {
 
           </div>
 
-          <div className="border-t-2 border-border" />
-
-          {/* Menu */}
-
-          <div className="p-2">
-
-            <button
-              className="flex w-full items-center gap-3 px-3 py-3 text-left text-sm font-bold uppercase tracking-[0.12em] text-primaryText transition-colors hover:bg-white/5"
-            >
-              <User
-                className="h-4 w-4"
-                strokeWidth={2.25}
-              />
-
-              Profile
-            </button>
-
-            <button
-              className="flex w-full items-center gap-3 px-3 py-3 text-left text-sm font-bold uppercase tracking-[0.12em] text-primaryText transition-colors hover:bg-white/5"
-            >
-              <Settings
-                className="h-4 w-4"
-                strokeWidth={2.25}
-              />
-
-              Preferences
-            </button>
-
-          </div>
-
-          <div className="border-t-2 border-border" />
+          <div className="border-t border-border" />
 
           {/* Logout */}
 
@@ -150,14 +120,14 @@ export default function UserDropdown() {
 
             <button
               onClick={handleLogout}
-              className="flex w-full items-center gap-3 px-3 py-3 text-left text-sm font-bold uppercase tracking-[0.12em] text-primaryText transition-colors hover:bg-red-500/10"
+              className="flex w-full items-center gap-3 rounded-md px-3 py-3 text-left text-sm font-medium text-primaryText transition-colors hover:bg-error/10"
             >
               <LogOut
                 className="h-4 w-4"
                 strokeWidth={2.25}
               />
 
-              Logout
+              Sign out
             </button>
 
           </div>

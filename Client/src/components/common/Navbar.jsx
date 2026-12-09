@@ -1,54 +1,53 @@
-import { Activity } from 'lucide-react';
+import { BookOpen, Moon, Sun } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import useAuth from '../../hooks/useAuth.jsx';
-import UserDropdown from './UserDropdown.jsx';
+import { useTheme } from '../../layouts/ThemeWrapper.jsx';
 import CurrentGroupDropdown from './CurrentGroupDropdown.jsx';
 import NotificationBell from '../notifications/NotificationBell.jsx';
+import UserDropdown from './UserDropdown.jsx';
 
 function Navbar() {
   const { isAuthenticated } = useAuth();
+  const { theme, toggleTheme } = useTheme();
 
   return (
-    <header className="border-b-2 border-border bg-[#07090d]">
-      <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-6 px-3 py-1 sm:px-4 lg:px-6">
-        {/* Left: Brand */}
-        <div className="flex items-center gap-3">
-          <Link to={isAuthenticated ? '/groups' : '/login'} className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-md border-2 border-border bg-aiPurple text-xl font-black uppercase text-background shadow-ai">
-              C
+    <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur-sm">
+      <div className="mx-auto flex min-h-[64px] w-full max-w-[1600px] items-center gap-4 px-4 sm:px-6 lg:px-8">
+        <Link to={isAuthenticated ? '/groups' : '/login'} className="flex shrink-0 items-center gap-2.5" aria-label="Collix home">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primaryText text-background">
+            <BookOpen className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <span className="font-serif text-[23px] font-semibold tracking-[-0.04em]">collix</span>
+        </Link>
+
+        {isAuthenticated && (
+          <>
+            <span className="hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
+            <Link to="/groups" className="hidden text-sm font-medium text-secondaryText transition-colors hover:text-primaryText sm:block">
+              Workspaces
+            </Link>
+            <div className="min-w-0 flex-1 sm:flex sm:justify-center">
+              <CurrentGroupDropdown />
             </div>
-            <div>
-              <p className="text-[2rem] font-black uppercase leading-none tracking-[0.12em] text-primaryText">
-                Collix <span className="text-aiPurple">AI</span>
-              </p>
-              <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-secondaryText">
-                Group-grounded collaboration
-              </p>
-            </div>
-          </Link>
-        </div>
+          </>
+        )}
 
-        {/* Center: Group selector (compact) */}
-        <div className="flex-1 flex items-center justify-center">
-          {isAuthenticated && <CurrentGroupDropdown />}
-        </div>
+        {!isAuthenticated && <div className="flex-1" />}
 
-        {/* Right: utilities */}
-        <div className="flex items-center gap-3">
-          {isAuthenticated && (
-            <>
-              <div className="hidden items-center gap-3 rounded-md border-2 border-border bg-[#0f131b] px-3 py-2 lg:flex">
-                <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-presenceGreen">
-                  <span className="h-2.5 w-2.5 rounded-full bg-presenceGreen" />
-                  ● AI ONLINE
-                </span>
-                <Activity className="h-4 w-4 text-presenceGreen" strokeWidth={2.25} />
-              </div>
-
-              <NotificationBell />
-
-              <UserDropdown />
-            </>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            className="quiet-button h-10 w-10 p-0"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+            title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+          >
+            {theme === 'light' ? <Moon className="h-[18px] w-[18px]" /> : <Sun className="h-[18px] w-[18px]" />}
+          </button>
+          {isAuthenticated && <NotificationBell />}
+          {isAuthenticated && <UserDropdown />}
+          {!isAuthenticated && (
+            <Link to="/login" className="text-sm font-medium text-secondaryText hover:text-primaryText">Sign in</Link>
           )}
         </div>
       </div>

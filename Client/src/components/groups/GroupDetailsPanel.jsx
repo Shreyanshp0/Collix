@@ -4,6 +4,8 @@ import {
   Eye,
   FolderOpen,
   LogOut,
+  MessagesSquare,
+  UsersRound,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -22,6 +24,8 @@ export default function GroupDetailsPanel({
   documents = [],
   members = [],
   onOpenDocuments,
+  onShowAssistant,
+  onShowMembers,
 }) {
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -77,13 +81,28 @@ export default function GroupDetailsPanel({
   return (
     <section className="dashboard-shell noise-panel flex min-h-0 flex-1 flex-col px-2 py-2">
       <div className="flex items-center justify-between gap-3 border-b border-border/40 pb-2">
-        <p className="section-label text-groupBlue">01 GROUP OVERVIEW</p>
+        <p className="section-label">WORKSPACE</p>
         {onCollapse && (
           <button type="button" onClick={onCollapse} className="rounded-sm border-2 border-border bg-background px-2 py-1 text-xs font-black uppercase tracking-[0.08em]">
             Collapse
           </button>
         )}
       </div>
+
+      <nav aria-label="Workspace navigation" className="mt-2 grid grid-cols-2 gap-1 border-b border-border pb-2">
+        <button type="button" onClick={() => document.getElementById('conversation')?.scrollIntoView({ block: 'nearest' })} className="flex min-h-9 items-center gap-2 rounded-md bg-surface-subtle px-2.5 text-left text-xs font-medium text-primaryText">
+          <MessagesSquare className="h-3.5 w-3.5" aria-hidden="true" /> Conversation
+        </button>
+        <button type="button" onClick={onOpenDocuments} className="flex min-h-9 items-center gap-2 rounded-md px-2.5 text-left text-xs font-medium text-secondaryText transition-colors hover:bg-surface-subtle hover:text-primaryText">
+          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" /> Documents
+        </button>
+        <button type="button" onClick={onShowAssistant} className="flex min-h-9 items-center gap-2 rounded-md px-2.5 text-left text-xs font-medium text-secondaryText transition-colors hover:bg-surface-subtle hover:text-primaryText">
+          <Bot className="h-3.5 w-3.5" aria-hidden="true" /> AI assistant
+        </button>
+        <button type="button" onClick={onShowMembers} className="flex min-h-9 items-center gap-2 rounded-md px-2.5 text-left text-xs font-medium text-secondaryText transition-colors hover:bg-surface-subtle hover:text-primaryText">
+          <UsersRound className="h-3.5 w-3.5" aria-hidden="true" /> Members
+        </button>
+      </nav>
 
       <div className="scroll-panel mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
         <div className="space-y-2">
@@ -104,7 +123,7 @@ export default function GroupDetailsPanel({
                 </div>
                 <div className="mt-1 text-xs uppercase tracking-[0.06em] text-secondaryText leading-relaxed">{description}</div>
                 <div className="mt-2 text-xs text-secondaryText font-bold">{memberCount} Members • {docCount} Documents</div>
-                <div className="mt-1 text-xs text-secondaryText">Created • {group?.createdAt ? formatDate(group.createdAt) : 'Recently'}</div>
+                {group?.createdAt && <div className="mt-1 text-xs text-secondaryText">Created · {formatDate(group.createdAt)}</div>}
               </div>
             </div>
           </div>

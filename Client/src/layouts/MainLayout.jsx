@@ -4,10 +4,10 @@ import PageContainer from './PageContainer.jsx';
 
 function MainLayout() {
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background">
+    <div className="flex min-h-screen flex-col bg-background">
       <Navbar />
-      <div className="flex-1 min-h-0 overflow-hidden">
-        <PageContainer className="h-full max-w-[1600px] overflow-hidden pb-4 pt-4">
+      <div className="min-h-0 flex-1">
+        <PageContainer className="min-h-[calc(100vh-64px)] max-w-[1600px] pb-4 pt-4 sm:pb-6 sm:pt-6">
           <Outlet />
         </PageContainer>
       </div>

@@ -1,4 +1,4 @@
-import { HelpCircle } from 'lucide-react';
+import { FileText, HelpCircle, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import Modal from '../shared/Modal.jsx';
 import SourceDrawer from './SourceDrawer.jsx';
@@ -52,7 +52,7 @@ function AIResponse({ response, loading, error, documents = [] }) {
       <section className="rounded-md border-2 border-aiPurple bg-surface p-5 shadow-ai">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-aiPurple/30 pb-3">
           <div className="flex items-center gap-2">
-            <span className="text-aiPurple font-bold">✦</span>
+            <Sparkles className="h-4 w-4 text-aiPurple" aria-hidden="true" />
             <p className="section-label text-aiPurple">AI Assistant</p>
             <span className="rounded-md border-2 border-aiPurple px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.18em] text-aiPurple">
               RAG Grounded
@@ -101,7 +101,7 @@ function AIResponse({ response, loading, error, documents = [] }) {
                   className="flex items-center gap-1 rounded-sm border-2 border-aiPurple/60 bg-aiPurple/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-primaryText hover:bg-aiPurple/30 hover:border-aiPurple transition-colors text-left"
                   title="Click to view excerpt & source details"
                 >
-                  <span>📄 {src.name || src.filename || 'Document'}</span>
+                  <span className="inline-flex items-center gap-1.5"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{src.name || src.filename || 'Document'}</span>
                   {src.page ? <span className="text-secondaryText">• Page {src.page}</span> : null}
                   {src.chunk != null ? <span className="text-secondaryText">(Chunk {src.chunk})</span> : null}
                 </button>
@@ -157,7 +157,7 @@ function AIResponse({ response, loading, error, documents = [] }) {
                   <div key={idx} className="rounded-sm border-2 border-border bg-[#0f131b] p-3">
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <span className="text-xs font-black uppercase tracking-[0.1em] text-groupBlue">
-                        📄 {src.name || src.filename} {src.page ? `• Page ${src.page}` : ''} {src.chunk != null ? `(Chunk ${src.chunk})` : ''}
+                        {src.name || src.filename} {src.page ? `· Page ${src.page}` : ''} {src.chunk != null ? `(Chunk ${src.chunk})` : ''}
                       </span>
                       {typeof src.similarityScore === 'number' && (
                         <span className="text-[10px] font-mono font-bold text-aiPurple">

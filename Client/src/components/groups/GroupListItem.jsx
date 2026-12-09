@@ -1,88 +1,46 @@
-import { Users } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { ArrowUpRight, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
+const artworkModules = import.meta.glob('../../assets/workspaces/*.{webp,png,jpg,jpeg}', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+});
+const artwork = Object.entries(artworkModules)
+  .sort(([pathA], [pathB]) => pathA.localeCompare(pathB))
+  .map(([, imageUrl]) => imageUrl);
 
-function GroupListItem({ group, meta = {} }) {
-  const { lastActivity, lastActiveAt, unread = 0, isActive = false, aiReady = false, docs = 0, messages = 0 } = meta || {};
-
-  const relative = (ms) => {
-    if (!ms) return 'Unknown';
-    const diff = Date.now() - ms;
-    const mins = Math.round(diff / 60000);
-    if (mins < 1) return 'Just now';
-    if (mins < 60) return `${mins} min ago`;
-    const hrs = Math.round(mins / 60);
-    if (hrs < 24) return `${hrs} hr${hrs > 1 ? 's' : ''} ago`;
-    const days = Math.round(hrs / 24);
-    return `${days} day${days > 1 ? 's' : ''} ago`;
-  };
+function GroupListItem({ group, meta = {}, artworkIndex = 0 }) {
+  const memberCount = Array.isArray(group.members) ? group.members.length : Number(group.memberCount ?? group.members ?? 0);
+  const aiReady = meta.aiReady ?? Boolean(group.aiConfiguration?.enabled || group.aiConfiguration);
+  const artworkUrl = artwork.length ? artwork[artworkIndex % artwork.length] : undefined;
 
   return (
-    <Link to={`/groups/${group.id}`} className="block h-full">
-      <motion.article
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.16 }}
-        className="flex h-full flex-col justify-between rounded-md border-2 border-border bg-[#0f131b] p-3 shadow-group hover:shadow-lg hover:-translate-y-1 transition-transform duration-150"
+    <article>
+      <Link
+        to={`/groups/${group.id || group._id}`}
+        className="group grid grid-cols-[92px_minmax(0,1fr)_auto] items-center gap-4 border-b border-border py-4 transition-colors hover:bg-surface/70 sm:grid-cols-[120px_minmax(0,1fr)_auto] sm:gap-6 sm:py-5"
       >
-        <div>
-          <div className="flex items-start gap-3">
-            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-sm border-2 ${isActive ? 'border-groupBlue' : 'border-border'} bg-groupBlue text-primaryText`}>
-              <span className="text-sm font-black uppercase">{group.name.charAt(0)}</span>
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-black uppercase tracking-[0.06em] text-primaryText truncate">{group.name}</p>
-                <div className="flex items-center gap-2">
-                  <span className={`text-xs font-black uppercase ${aiReady ? 'text-aiPurple' : 'text-secondaryText'}`}>{aiReady ? 'AI READY' : 'CHAT ONLY'}</span>
-                </div>
-              </div>
-
-              <p className="mt-1 text-[11px] uppercase tracking-[0.12em] text-secondaryText truncate">{group.description}</p>
-            </div>
+        {artworkUrl && <img src={artworkUrl} alt="" loading="lazy" className="workspace-art aspect-[4/3] w-[92px] rounded-md sm:w-[120px]" />}
+        <div className="min-w-0 py-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="truncate text-[16px] font-semibold tracking-[-0.02em] text-primaryText sm:text-[18px]">{group.name}</h2>
+            {meta.unread > 0 && <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">{meta.unread} unread</span>}
           </div>
-
-          <div className="mt-3 flex items-center justify-between text-xs text-secondaryText">
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-2">
-                <span className="text-primaryText">📄</span>
-                <span>{docs} Docs</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-primaryText">💬</span>
-                <span>{messages} Messages</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Users className="h-3.5 w-3.5 text-presenceGreen" strokeWidth={2.25} />
-                <span>{group.members} Members</span>
-              </div>
-            </div>
-
-            <div>
-              {unread > 0 && (
-                <span className="rounded-sm border-2 border-border bg-groupBlue px-2 py-1 text-xs font-black text-primaryText">{unread} unread</span>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-3 text-xs text-secondaryText">
-            <div className="font-black uppercase">Latest</div>
-            <div className="mt-1 truncate">{lastActivity}</div>
-            <div className="mt-1 opacity-60">{relative(lastActiveAt)}</div>
+          <p className="mt-1 line-clamp-2 max-w-2xl text-sm leading-6 text-secondaryText">{group.description || 'A shared space for your team’s work.'}</p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-secondaryText">
+            {memberCount > 0 && <span className="inline-flex items-center gap-1.5"><Users className="h-3.5 w-3.5" aria-hidden="true" />{memberCount} {memberCount === 1 ? 'member' : 'members'}</span>}
+            <span className={`inline-flex items-center gap-1.5 ${aiReady ? 'text-presenceGreen' : ''}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${aiReady ? 'bg-presenceGreen' : 'bg-secondaryText/60'}`} />
+              {aiReady ? 'AI ready' : 'Shared workspace'}
+            </span>
+            {meta.lastActivity && <span className="hidden max-w-[260px] truncate md:inline">{meta.lastActivity}</span>}
           </div>
         </div>
-
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button type="button" className="brutal-button text-xs">Ask AI</button>
-            <button type="button" className="brutal-button text-xs">View Chat</button>
-            <button type="button" className="rounded-md border-2 border-border bg-background px-3 py-2 text-xs" onClick={(e) => { e.preventDefault(); alert('Upload (mock)'); }}>Upload</button>
-          </div>
-          <div className="text-xs text-secondaryText">&nbsp;</div>
-        </div>
-      </motion.article>
-    </Link>
+        <span className="flex h-9 w-9 items-center justify-center rounded-full text-secondaryText transition-colors group-hover:bg-surface-subtle group-hover:text-primaryText" aria-hidden="true">
+          <ArrowUpRight className="h-[18px] w-[18px]" strokeWidth={1.8} />
+        </span>
+      </Link>
+    </article>
   );
 }
 
