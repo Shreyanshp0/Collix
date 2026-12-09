@@ -10,8 +10,14 @@ import errorMiddleware from './middleware/error.middleware.js';
 
 const app = express();
 
-const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-app.use(cors({ origin: [clientUrl, 'http://localhost:5173'], credentials: true }));
+const localClientOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+const configuredClientOrigins = (process.env.CLIENT_URL || '')
+	.split(',')
+	.map((value) => value.trim())
+	.filter(Boolean);
+const allowedClientOrigins = [...new Set([...configuredClientOrigins, ...localClientOrigins])];
+
+app.use(cors({ origin: allowedClientOrigins, credentials: true }));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
