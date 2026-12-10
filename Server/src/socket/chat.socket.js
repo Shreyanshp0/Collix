@@ -2,7 +2,7 @@ import { toMessageDto } from '../mappers/message.mapper.js';
 import { toRealtimeUserDto } from '../mappers/user.mapper.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { registerSocketHandler, SOCKET_EVENTS } from '../utils/socket.utils.js';
-import { validateAiClientOptions } from '../validators/ai.validator.js';
+import { validateAiClientOptions, validateAiQuestion } from '../validators/ai.validator.js';
 import { assertAccountActive } from '../services/accountStatus.service.js';
 import { validateSocketObjectId } from '../validators/socket.validator.js';
 import aiOrchestrator from '../services/rag/aiOrchestrator.service.js';
@@ -63,6 +63,7 @@ export function registerChatSocketHandlers({
 
 	register(SOCKET_EVENTS.AI_ASK, async ({ groupId, question, stream = true, requestId }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
+		validateAiQuestion(question);
 		validateAiClientOptions({ stream, requestId });
 		await groupService.verifyMemberAccess({ orgId, groupId: roomId, userId });
 		const room = groupRoom(roomId);
@@ -82,9 +83,6 @@ export function registerChatSocketHandlers({
 						io.to(room).emit(SOCKET_EVENTS.AI_DELTA, data);
 					} else if (event === SOCKET_EVENTS.AI_COMPLETE || event === 'ai:complete') {
 						io.to(room).emit(SOCKET_EVENTS.AI_COMPLETE, data);
-						if (data?.message) {
-							io.to(room).emit(SOCKET_EVENTS.MESSAGE_NEW, data.message);
-						}
 					} else if (event === SOCKET_EVENTS.AI_ERROR || event === 'ai:error') {
 						io.to(room).emit(SOCKET_EVENTS.AI_ERROR, data);
 					}

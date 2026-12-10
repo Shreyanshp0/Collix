@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import { getAllowedOrigins } from './config/socket.js';
 import authRoutes from './routes/auth.routes.js';
 import groupRoutes from './routes/group.routes.js';
@@ -25,6 +26,8 @@ app.use(
 		credentials: true,
 	})
 );
+
+app.use(helmet());
 
 app.use(express.json({ limit: '1mb' })); // room for a 500-row employee import
 app.use(express.urlencoded({ extended: true }));

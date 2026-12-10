@@ -52,7 +52,17 @@ function normalizeJwtError(error) {
 	};
 }
 
+function normalizeMulterError(error) {
+	const statusCode = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+	const message = error.code === 'LIMIT_FILE_SIZE' ? 'File is too large (max 10 MB)' : error.message;
+	return { statusCode, code: error.code || 'UPLOAD_ERROR', message };
+}
+
 function normalizeError(error) {
+	if (error?.name === 'MulterError') {
+		return normalizeMulterError(error);
+	}
+
 	if (error instanceof AppError) {
 		return {
 			statusCode: error.statusCode,
@@ -132,7 +142,7 @@ export default function errorMiddleware(err, req, res, next) {
 		error: {
 			code: normalized.code,
 			statusCode: normalized.statusCode,
-			details: normalized.details,
+			details: normalized.statusCode >= 500 && process.env.NODE_ENV === 'production' ? undefined : normalized.details,
 		},
 	};
 

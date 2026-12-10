@@ -9,11 +9,19 @@ export function validateAiClientOptions({ stream, requestId } = {}) {
 	return { stream, requestId };
 }
 
+export const MAX_QUESTION_LENGTH = 4000;
+
+export function validateAiQuestion(question) {
+	const length = typeof question === 'string' ? question.trim().length : 0;
+	if (length < 1 || length > MAX_QUESTION_LENGTH) {
+		throw new ValidationError(`question must be 1-${MAX_QUESTION_LENGTH} characters`);
+	}
+	return question;
+}
+
 export function validateAiAskBody(body) {
 	if (!body || typeof body !== 'object') throw new ValidationError('Request body must be an object');
 	if (!body.groupId) throw new ValidationError('groupId is required');
-	if (!body.question || typeof body.question !== 'string' || !body.question.trim()) {
-		throw new ValidationError('question string is required');
-	}
+	validateAiQuestion(body.question);
 	return { groupId: body.groupId, question: body.question, ...validateAiClientOptions(body) };
 }

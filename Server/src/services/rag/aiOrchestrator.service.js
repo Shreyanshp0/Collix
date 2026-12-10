@@ -9,6 +9,7 @@ import eventBus from '../eventBus.service.js';
 import capabilityDetector from '../ai/capabilityDetector.service.js';
 import workspacePolicyEngine from '../ai/workspacePolicyEngine.service.js';
 import responsePolicy from '../ai/responsePolicy.service.js';
+import { isCapabilityEnabledInConfig } from '../ai/workspacePolicyEngine.service.js';
 
 const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
@@ -142,7 +143,8 @@ export function createAiOrchestrator({
 					type: m.type,
 					message: m.message || '',
 				})),
-				stream: Boolean(stream),
+				// Streamed deltas would reach clients before validateResponse runs, so only stream when code output is allowed.
+				stream: Boolean(stream) && isCapabilityEnabledInConfig(group?.aiConfiguration, 'CODE_REVIEW'),
 				options: aiOptions,
 			};
 
