@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import { AuthorizationError, ConflictError, DependencyError, NotFoundError, ValidationError } from '../utils/AppError.js';
 import { DOCUMENT_PROCESSING_STATUS, DOCUMENT_PROCESSING_STATUS_VALUES } from '../constants/documentStatus.js';
 import { UPLOAD_CONSTANTS } from '../constants/upload.js';
-import storageProvider from '../providers/storage/storage.provider.js';
+import storageProvider, { signedUrlFor } from '../providers/storage/storage.provider.js';
 import { toDocumentDto } from '../mappers/document.mapper.js';
 import { GROUP_ROLES, isOrgAdmin } from '../constants/roles.js';
 import { requireOrgGroup } from './orgScope.service.js';
@@ -17,6 +17,8 @@ import { SOCKET_EVENTS } from '../utils/socket.utils.js';
 function getId(value) {
 	return value?.toString?.() || value?._id?.toString?.() || value;
 }
+
+export const DOWNLOAD_URL_TTL_SECONDS = 300;
 
 function buildDocumentMetadata(file) {
 	return {
@@ -90,7 +92,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 			});
 
 			try {
-				const storageResult = await provider.uploadFile(file, { folder: `collix/groups/${groupId}` });
+				const storageResult = await provider.uploadFile(file, { folder: `/collix/${orgId}/${groupId}/` });
 				const document = await Document.create({
 					orgId,
 					group: groupId,
@@ -104,6 +106,8 @@ export function createDocumentService({ provider = storageProvider, logger = def
 						key: storageResult.key,
 						url: storageResult.url,
 						bucket: storageResult.bucket,
+						fileId: storageResult.fileId,
+						filePath: storageResult.filePath,
 					},
 					processingStatus: DOCUMENT_PROCESSING_STATUS.UPLOADED,
 					metadata: {
@@ -181,6 +185,17 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		await ensureGroupAccess({ orgId, userId, groupId: document.group });
 		await document.populate('uploadedBy', 'name username avatar');
 		return toDocumentDto(document);
+	}
+
+	// Members only; anyone else (other company or same company non-member) gets 404.
+	async function getDownloadUrl({ orgId, userId, groupId, documentId }) {
+		await requireOrgGroup(orgId, groupId);
+		const isMember = await GroupMember.exists({ orgId, group: groupId, user: userId, banned: false });
+		const document = isMember && mongoose.isValidObjectId(documentId)
+			? await Document.findOne({ _id: documentId, orgId, group: groupId }).lean()
+			: null;
+		if (!document) throw new NotFoundError('Document');
+		return { url: signedUrlFor(provider, document.storage, DOWNLOAD_URL_TTL_SECONDS) };
 	}
 
 	async function deleteDocument({ orgId, userId, orgRole, documentId }) {
@@ -269,9 +284,9 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		return toDocumentDto(document);
 	}
 
-	return { deleteDocument, getDocument, listDocuments, reprocessDocument, uploadDocument };
+	return { deleteDocument, getDocument, getDownloadUrl, listDocuments, reprocessDocument, uploadDocument };
 }
 
 const documentService = createDocumentService();
-export const { deleteDocument, getDocument, listDocuments, reprocessDocument, uploadDocument } = documentService;
+export const { deleteDocument, getDocument, getDownloadUrl, listDocuments, reprocessDocument, uploadDocument } = documentService;
 export default documentService;

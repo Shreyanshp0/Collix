@@ -1,8 +1,9 @@
-import { KeyRound, Pencil, Plus, Power, RefreshCw } from 'lucide-react';
+import { FileUp, KeyRound, Pencil, Plus, Power, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import orgApi from '../../api/org.api.js';
 import EmployeeForm from '../../components/admin/EmployeeForm.jsx';
+import ImportEmployeesDialog from '../../components/admin/ImportEmployeesDialog.jsx';
 import TempPasswordDialog from '../../components/admin/TempPasswordDialog.jsx';
 import LoadingSpinner from '../../components/common/LoadingSpinner.jsx';
 import Modal from '../../components/shared/Modal.jsx';
@@ -27,6 +28,7 @@ function EmployeesPage() {
   const [editing, setEditing] = useState(null); // null = closed, {} = create, employee = edit
   const [saving, setSaving] = useState(false);
   const [credentials, setCredentials] = useState(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -100,10 +102,16 @@ function EmployeesPage() {
           <h1 className="mt-2 text-2xl font-black uppercase tracking-[0.12em] text-primaryText">Employees</h1>
           <p className="mt-1 text-sm text-secondaryText">{pagination.total} accounts</p>
         </div>
-        <button type="button" className="brutal-button" onClick={() => setEditing({})}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add employee
-        </button>
+        <div className="flex gap-2">
+          <button type="button" className="brutal-button" onClick={() => setImportOpen(true)}>
+            <FileUp className="h-4 w-4" aria-hidden="true" />
+            Import CSV
+          </button>
+          <button type="button" className="brutal-button" onClick={() => setEditing({})}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add employee
+          </button>
+        </div>
       </header>
 
       <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto_auto]">
@@ -201,6 +209,7 @@ function EmployeesPage() {
       </Modal>
 
       <TempPasswordDialog credentials={credentials} onClose={() => setCredentials(null)} />
+      <ImportEmployeesDialog isOpen={importOpen} onClose={() => setImportOpen(false)} onImported={load} />
     </div>
   );
 }

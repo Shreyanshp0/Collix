@@ -3,7 +3,8 @@ import mongoose from 'mongoose';
 import AuditLog from '../models/AuditLog.js';
 import Organization from '../models/Organization.js';
 import User from '../models/User.js';
-import { ORG_ROLES, outranks } from '../constants/roles.js';
+import { isOrgAdmin, ORG_ROLES, outranks } from '../constants/roles.js';
+import { validateCreateUser } from '../validators/org.validator.js';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { escapeRegex, hashPassword, invalidateOrganizationCache } from './auth.service.js';
@@ -16,8 +17,12 @@ import { requireOrgUser } from './orgScope.service.js';
 import { revokeUserSessions } from '../socket/realtime.js';
 
 // 12 URL-safe characters from 9 random bytes. Returned to the admin once; only the hash is stored.
+// Starts with a letter or digit so spreadsheets never read the credentials CSV cell as a formula.
 export function generateTemporaryPassword() {
-	return crypto.randomBytes(9).toString('base64url');
+	let password;
+	do password = crypto.randomBytes(9).toString('base64url');
+	while (!/^[A-Za-z0-9]/.test(password));
+	return password;
 }
 
 function sameId(a, b) {
@@ -83,7 +88,7 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 		return requireOrgUser(orgId, userId, { activeOnly: false });
 	}
 
-	async function createUser({ orgId, actor, name, loginId, email, orgRole = ORG_ROLES.EMPLOYEE, departmentIds = [], tempPassword, ip }) {
+	async function createUser({ orgId, actor, name, loginId, email, orgRole = ORG_ROLES.EMPLOYEE, departmentIds = [], tempPassword, ip, recordAudit = true }) {
 		assertCanAssignRole(actor, orgRole);
 		const userId = new mongoose.Types.ObjectId();
 		// Every new employee also joins the company's "General" department (and so #General).
@@ -109,7 +114,7 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 			throw duplicateAccountError(error);
 		}
 		await departmentChange.sync();
-		audit.record({ orgId, actorId: actor._id, action: 'user.created', targetType: 'user', targetId: user._id, meta: { loginId, orgRole }, ip });
+		if (recordAudit) audit.record({ orgId, actorId: actor._id, action: 'user.created', targetType: 'user', targetId: user._id, meta: { loginId, orgRole }, ip });
 		return { user, temporaryPassword };
 	}
 
@@ -204,6 +209,73 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 		return { owner: target, previousOwner: owner };
 	}
 
+	// rows: [{ name, loginId, email?, orgRole?, departments?: string[] }], at most 500 (validated by the route).
+	// Each row is created or rejected on its own; one counts-only audit entry for the whole import.
+	async function bulkCreateUsers({ orgId, actor, rows, ip }) {
+		const results = rows.map((_, index) => ({ row: index + 1, status: 'error', message: '', loginId: null }));
+		const valid = [];
+		const seenLoginIds = new Set();
+		const seenEmails = new Set();
+
+		rows.forEach((raw, index) => {
+			const result = results[index];
+			try {
+				const input = validateCreateUser({ name: raw?.name, loginId: raw?.loginId, email: raw?.email, orgRole: raw?.orgRole || undefined });
+				result.loginId = input.loginId;
+				assertCanAssignRole(actor, input.orgRole);
+				if (seenLoginIds.has(input.loginId)) throw new ValidationError('Duplicate login ID in this file');
+				if (input.email && seenEmails.has(input.email)) throw new ValidationError('Duplicate email in this file');
+				seenLoginIds.add(input.loginId);
+				if (input.email) seenEmails.add(input.email);
+				const departments = (Array.isArray(raw?.departments) ? raw.departments : [])
+					.map((name) => String(name).trim())
+					.filter(Boolean);
+				valid.push({ index, input, departments });
+			} catch (error) {
+				result.loginId ||= typeof raw?.loginId === 'string' ? raw.loginId : null;
+				result.message = error.message;
+			}
+		});
+
+		// Clashes with existing accounts in this company.
+		const existing = await User.find({
+			orgId,
+			$or: [{ loginId: { $in: [...seenLoginIds] } }, { email: { $in: [...seenEmails] } }],
+		}).select('loginId email').lean();
+		const takenLoginIds = new Set(existing.map((u) => u.loginId));
+		const takenEmails = new Set(existing.map((u) => u.email).filter(Boolean));
+
+		// Departments by name (case-insensitive); missing ones are created for company admins only.
+		const departmentsBySlug = new Map((await Department.find({ orgId, archived: false }).lean()).map((d) => [d.slug, d]));
+		async function resolveDepartment(name) {
+			const slug = slugifyDepartmentName(name);
+			if (departmentsBySlug.has(slug)) return departmentsBySlug.get(slug);
+			if (!isOrgAdmin(actor.orgRole)) throw new ValidationError(`Unknown department "${name}"`);
+			const created = await departments.createDepartment({ orgId, actor, name: name.slice(0, 80), ip });
+			departmentsBySlug.set(slug, created);
+			return created;
+		}
+
+		let createdCount = 0;
+		for (const { index, input, departments: names } of valid) {
+			const result = results[index];
+			try {
+				if (takenLoginIds.has(input.loginId)) throw new ConflictError('Login ID is already used in this company');
+				if (input.email && takenEmails.has(input.email)) throw new ConflictError('Email is already used in this company');
+				const departmentIds = [];
+				for (const name of names) departmentIds.push(String((await resolveDepartment(name))._id));
+				const { temporaryPassword } = await createUser({ orgId, actor, ...input, departmentIds, ip, recordAudit: false });
+				Object.assign(result, { status: 'created', message: 'Created', temporaryPassword });
+				createdCount += 1;
+			} catch (error) {
+				result.message = error.message;
+			}
+		}
+
+		audit.record({ orgId, actorId: actor._id, action: 'user.bulk_created', targetType: 'user', meta: { rows: rows.length, created: createdCount, failed: rows.length - createdCount }, ip });
+		return results;
+	}
+
 	async function listAuditLog({ orgId, page = 1, limit = 50 }) {
 		const [entries, total] = await Promise.all([
 			AuditLog.find({ orgId })
@@ -219,6 +291,7 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 	}
 
 	return {
+		bulkCreateUsers,
 		createUser,
 		deactivateUser,
 		getOrganization,

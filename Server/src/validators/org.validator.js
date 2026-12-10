@@ -90,6 +90,22 @@ export function validateUpdateUser(body = {}) {
 	return changes;
 }
 
+export const MAX_BULK_ROWS = 500;
+
+// Shape only; each row is validated individually by the service so one bad row does not fail the import.
+export function validateBulkUsers(body = {}) {
+	const { users } = body;
+	if (!Array.isArray(users) || users.length === 0 || users.length > MAX_BULK_ROWS) {
+		throw new ValidationError(`users must be an array of 1 to ${MAX_BULK_ROWS} rows`);
+	}
+	return {
+		rows: users.map((row) => {
+			const departments = typeof row?.departments === 'string' ? row.departments.split(';') : row?.departments;
+			return { ...(row && typeof row === 'object' ? row : {}), departments: Array.isArray(departments) ? departments.slice(0, 20) : [] };
+		}),
+	};
+}
+
 export function validateTransferOwnership(body = {}) {
 	if (!mongoose.isValidObjectId(body.userId)) throw new ValidationError('A valid userId is required');
 	return { userId: body.userId };

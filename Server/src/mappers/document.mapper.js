@@ -26,7 +26,6 @@ export function toDocumentDto(document) {
 		uploadedAt: document.uploadedAt,
 		status: document.processingStatus,
 		groupId: getId(document.group),
-		storage: document.storage || null,
 		version: document.version || 1,
 		metadata: document.metadata || {},
 	};

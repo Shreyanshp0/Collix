@@ -26,7 +26,7 @@ app.use(
 	})
 );
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' })); // room for a 500-row employee import
 app.use(express.urlencoded({ extended: true }));
 
 app.get('/health', (req, res) => {

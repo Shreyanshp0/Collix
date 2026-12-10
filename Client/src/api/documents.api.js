@@ -29,6 +29,12 @@ export const documentsApi = {
     return response.data?.data?.documents || response.data?.data || response.data;
   },
 
+  // Short-lived signed URL (members only); fetch it right before use, never store it.
+  download: async (groupId, documentId) => {
+    const response = await axiosClient.get(`/groups/${groupId}/documents/${documentId}/download`);
+    return response.data?.data?.url;
+  },
+
   remove: async (documentId) => {
     if (!documentId) return;
     const response = await axiosClient.delete(`/documents/${documentId}`);

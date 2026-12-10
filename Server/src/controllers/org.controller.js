@@ -53,6 +53,13 @@ const createUser = asyncHandler(async (req, res) => {
 	return created(res, { message: 'User created', data: { user: toAccountDto(user), temporaryPassword } });
 });
 
+// Temporary passwords appear in this response only, for the one-time credentials download.
+const bulkCreateUsers = asyncHandler(async (req, res) => {
+	const results = await orgService.bulkCreateUsers({ ...context(req), rows: req.body.rows });
+	const created = results.filter((r) => r.status === 'created').length;
+	return success(res, { message: `${created} of ${results.length} users created`, data: { results } });
+});
+
 const updateUser = asyncHandler(async (req, res) => {
 	const user = await orgService.updateUser({ ...context(req), userId: req.params.id, changes: req.body });
 	return success(res, { message: 'User updated', data: { user: toAccountDto(user) } });
@@ -84,6 +91,7 @@ const listAuditLog = asyncHandler(async (req, res) => {
 });
 
 export {
+	bulkCreateUsers,
 	createUser,
 	deactivateUser,
 	getOrganization,

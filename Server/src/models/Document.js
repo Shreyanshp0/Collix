@@ -28,6 +28,9 @@ const documentSchema = new Schema(
 			key: { type: String, required: true, trim: true },
 			url: { type: String, required: true, trim: true },
 			bucket: { type: String, trim: true, default: null },
+			fileId: { type: String, trim: true, default: null },
+			// Set for private files; legacy public files (before migrate-private-files.js) only have url.
+			filePath: { type: String, trim: true, default: null },
 		},
 		processingStatus: {
 			type: String,

@@ -37,6 +37,8 @@ class ImageKitStorageProvider {
 					fileName: file.originalname,
 					folder: options.folder || '/collix/documents',
 					useUniqueFileName: true,
+					// Private: readable only through short-lived signed URLs (see getSignedUrl).
+					isPrivateFile: true,
 				},
 				(error, result) => {
 					if (error) {
@@ -48,6 +50,8 @@ class ImageKitStorageProvider {
 						provider: 'imagekit',
 						url: result.url,
 						key: result.fileId,
+						fileId: result.fileId,
+						filePath: result.filePath,
 						publicId: result.fileId,
 						bucket: 'imagekit',
 						metadata: result,
@@ -55,6 +59,11 @@ class ImageKitStorageProvider {
 				}
 			);
 		});
+	}
+
+	getSignedUrl(storage, expireSeconds) {
+		if (!storage?.filePath) throw new DependencyError('Document has no private storage path');
+		return getImageKitInstance().url({ path: storage.filePath, signed: true, expireSeconds });
 	}
 
 	async deleteFile(storageRef) {

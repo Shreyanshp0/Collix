@@ -50,7 +50,14 @@ These are not used by the current core chat, group, document, and AI workflow:
 - Notification preference endpoints exist in the backend but are not wired
   into the client.
 - Rate limits (login, company sign-up, password change) are kept in memory,
-  so they are per backend instance.
+  so they are per backend instance. The same applies to the company cache,
+  the account-status cache, presence and the prompt cache. All are marked
+  `shortcut:` in the code; move them to Redis before running more than one
+  backend.
+- There are no client buttons yet for removing a group member, archiving a
+  group or transferring group ownership. The API endpoints exist
+  (`DELETE /groups/:id/members/:userId`, `POST /groups/:id/archive`,
+  `POST /groups/:id/transfer-ownership`).
 
 ## Remaining end-to-end checks
 
@@ -60,8 +67,12 @@ These are not used by the current core chat, group, document, and AI workflow:
 4. Create a company on /signup, create a group, and send messages. Existing
    databases must be migrated first (see "Upgrading an existing database to
    companies" in README.md); everyone signs in again afterwards.
-5. Upload a PDF, DOCX, TXT, or Markdown file and confirm it reaches ready.
+5. Upload a PDF, DOCX, TXT, or Markdown file and confirm it reaches ready. The
+   ImageKit account must allow private files. Check that opening the document
+   from the document list works; it uses a signed link.
 6. Ask the group AI a question and confirm a saved reply with document citations.
+7. In the Admin console, add an employee, sign in as them with the temporary
+   password, change it, and import a small CSV of employees.
 
 Use the commands in README.md to start the services. No local MongoDB server is
 required; the backend uses the MongoDB Cloud URI in Server/.env.

@@ -1,3 +1,4 @@
+import { openDocument } from '../../utils/openDocument.js';
 import { useState } from 'react';
 import {
   Bot,
@@ -136,7 +137,7 @@ export default function GroupDetailsPanel({
                 {documents.slice(0, 6).map((document) => {
                   const DocumentIcon = getDocumentIcon(document);
                   const indexing = getDocumentStatusPresentation(document.processingStatus || document.status);
-                  const fileUrl = document.storage?.url || document.url;
+                  const fileUrl = Boolean(document.groupId); // a signed URL is fetched on click
                   const StatusIcon = indexing.Icon;
 
                   return (
@@ -158,16 +159,15 @@ export default function GroupDetailsPanel({
                         </span>
                       </button>
                       {fileUrl && (
-                        <a
-                          href={fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => openDocument(document)}
                           className="mt-0.5 hidden h-7 w-7 items-center justify-center border border-border bg-background text-secondaryText transition-colors hover:border-groupBlue hover:text-groupBlue group-hover:flex focus:flex"
                           title="Preview document"
                           aria-label={`Preview ${document.name || 'document'}`}
                         >
                           <Eye className="h-4 w-4" strokeWidth={2} />
-                        </a>
+                        </button>
                       )}
                     </div>
                   );

@@ -3,6 +3,7 @@ import authenticate from '../middleware/auth.middleware.js';
 import { requireOrgPermission } from '../middleware/orgRole.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
+	bulkCreateUsers,
 	createUser,
 	deactivateUser,
 	getOrganization,
@@ -16,6 +17,7 @@ import {
 	updateUser,
 } from '../controllers/org.controller.js';
 import {
+	validateBulkUsers,
 	validateCreateUser,
 	validateIdParam,
 	validateOrgUpdate,
@@ -40,6 +42,9 @@ router.get('/org/users', ...manageUsers, validate({ query: validateUserListQuery
 
 /** POST /api/v1/org/users — create an employee; returns the temporary password once. */
 router.post('/org/users', ...manageUsers, validate({ body: validateCreateUser }), createUser);
+
+/** POST /api/v1/org/users/bulk — up to 500 rows; per-row results with one-time temporary passwords. */
+router.post('/org/users/bulk', ...manageUsers, validate({ body: validateBulkUsers }), bulkCreateUsers);
 
 /** GET /api/v1/org/users/:id */
 router.get('/org/users/:id', ...manageUsers, userParam, getUser);

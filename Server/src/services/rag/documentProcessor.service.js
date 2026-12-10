@@ -1,5 +1,8 @@
 import Document from '../../models/Document.js';
 import queueProvider from './providers/queue.provider.js';
+import storageProvider, { signedUrlFor } from '../../providers/storage/storage.provider.js';
+
+const INGEST_URL_TTL_SECONDS = 600;
 import { DOCUMENT_PROCESSING_STATUS } from '../../constants/documentStatus.js';
 import defaultLogger, { assertLogger } from '../../utils/logger.js';
 import eventBus from '../eventBus.service.js';
@@ -23,7 +26,7 @@ function broadcastDocumentStatus({ documentId, groupId, status, metadata = {}, e
 	}
 }
 
-export function createDocumentProcessor({ queue = queueProvider, logger = defaultLogger } = {}) {
+export function createDocumentProcessor({ queue = queueProvider, provider = storageProvider, logger = defaultLogger } = {}) {
 	assertLogger(logger);
 
 	async function processDocument(documentId, orgId) {
@@ -63,7 +66,7 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 					groupId: document.group.toString(),
 					filename: document.originalName || document.name,
 					mimeType: document.mimeType || '',
-					storageUrl: document.storage?.url || null,
+					storageUrl: signedUrlFor(provider, document.storage, INGEST_URL_TTL_SECONDS),
 					contentBase64,
 				}),
 			});

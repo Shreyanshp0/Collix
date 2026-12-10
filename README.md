@@ -121,6 +121,17 @@ Collix is company-only. There is no public registration.
    its members join and leave automatically. Department managers can create
    groups for the departments they manage and change those departments'
    members.
+6. Admins can add many employees at once with **Import CSV** on the Employees
+   page. The header row is `name,loginId,email,orgRole,departments`;
+   departments are separated by `;`, and missing ones are created. The
+   temporary passwords are offered once, as a CSV download made in the
+   browser. They are never stored on the server.
+
+Documents are stored as **private** ImageKit files under
+`/collix/<companyId>/<groupId>/`. The browser asks the backend for a link
+signed for 5 minutes, and only group members get one. The AI service
+downloads files with a link signed for 10 minutes. It only accepts https
+links to hosts in `STORAGE_ALLOWED_HOSTS`, up to `MAX_INGEST_BYTES`.
 
 Companies are fully isolated. Users, groups, messages, documents,
 notifications, AI prompts and vectors are scoped by company. A link to another
@@ -143,6 +154,14 @@ node scripts/migrate-to-orgs.js            # writes ./org-backfill-map.json
 cd ../ai-service
 .venv/bin/python -m scripts.backfill_org_id ../Server/org-backfill-map.json --dry-run
 .venv/bin/python -m scripts.backfill_org_id ../Server/org-backfill-map.json
+
+# 3. ImageKit: re-upload legacy public files as private files in the company
+#    folder and delete the public copies. Resumable: re-run until it reports
+#    no failures. Until this runs, legacy files keep working through their old
+#    public URL.
+cd ../Server
+node scripts/migrate-private-files.js --dry-run
+node scripts/migrate-private-files.js
 ```
 
 The migration also creates the **General** department and its `#General`

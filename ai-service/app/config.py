@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     ai_context_chunk_limit: int = 4
     prompt_version: str = "v1.0"
     allowed_models: str = ""
+    storage_allowed_hosts: str = "ik.imagekit.io"
+    max_ingest_bytes: int = 26214400
+
+    @property
+    def storage_allowed_host_list(self) -> list[str]:
+        return [h.strip().lower() for h in self.storage_allowed_hosts.split(",") if h.strip()]
 
     @property
     def allowed_model_list(self) -> list[str]:

@@ -1,3 +1,4 @@
+import { openDocument } from '../../utils/openDocument.js';
 import { ExternalLink, Copy, Check } from 'lucide-react';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
@@ -16,7 +17,7 @@ function SourceDrawer({ isOpen, onClose, source, documents = [] }) {
       ? `${Math.round(source.similarityScore * 100)}%`
       : null;
 
-  // Find matching document from workspace documents list to get file storage URL
+  // Find the matching workspace document; opening it fetches a signed URL
   const matchingDoc = documents.find(
     (d) =>
       d.id === source.documentId ||
@@ -24,7 +25,7 @@ function SourceDrawer({ isOpen, onClose, source, documents = [] }) {
       d.originalName?.toLowerCase() === docName.toLowerCase(),
   );
 
-  const fileUrl = matchingDoc?.storage?.url || matchingDoc?.url;
+  const fileUrl = Boolean(matchingDoc?.groupId);
 
   const citationText = `${docName}${pageLabel ? `, ${pageLabel}` : ''}${chunkLabel ? ` (${chunkLabel})` : ''}`;
 
@@ -94,15 +95,14 @@ function SourceDrawer({ isOpen, onClose, source, documents = [] }) {
           </button>
 
           {fileUrl ? (
-            <a
-              href={fileUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => openDocument(matchingDoc)}
               className="flex items-center gap-1.5 rounded-sm border-2 border-aiPurple bg-aiPurple px-3 py-1.5 text-xs font-black uppercase tracking-[0.1em] text-white hover:bg-aiPurple/80 transition-colors"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               <span>Open Document</span>
-            </a>
+            </button>
           ) : (
             <button
               type="button"

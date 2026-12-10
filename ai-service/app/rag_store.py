@@ -3,6 +3,7 @@ import io
 import os
 import tempfile
 from functools import lru_cache
+from urllib.parse import urlparse
 
 import docx2txt
 import httpx
@@ -41,18 +42,37 @@ def embed_query(text: str) -> list[float]:
     return vector
 
 
+def _http_client() -> httpx.AsyncClient:
+    # No redirects: a redirect could leave the allowlisted host (SSRF).
+    return httpx.AsyncClient(timeout=30.0, follow_redirects=False)
+
+
+def _check_size(size: int) -> None:
+    if size > settings.max_ingest_bytes:
+        raise ValueError(f"Document exceeds MAX_INGEST_BYTES ({settings.max_ingest_bytes} bytes)")
+
+
 async def _fetch_bytes(storage_url: str | None, content_base64: str | None) -> bytes:
     if content_base64:
-        return base64.b64decode(content_base64)
+        raw = base64.b64decode(content_base64)
+        _check_size(len(raw))
+        return raw
     if not storage_url:
         raise ValueError("Either storageUrl or contentBase64 is required")
-    if storage_url.startswith("data:"):
-        _, b64 = storage_url.split(",", 1)
-        return base64.b64decode(b64)
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(storage_url)
-        resp.raise_for_status()
-        return resp.content
+    parsed = urlparse(storage_url)
+    if parsed.scheme != "https":
+        raise ValueError("storageUrl must be an https URL")
+    if (parsed.hostname or "").lower() not in settings.storage_allowed_host_list:
+        raise ValueError("storageUrl host is not in STORAGE_ALLOWED_HOSTS")
+
+    received = bytearray()
+    async with _http_client() as client:
+        async with client.stream("GET", storage_url) as resp:
+            resp.raise_for_status()
+            async for chunk in resp.aiter_bytes():
+                received.extend(chunk)
+                _check_size(len(received))  # stop as soon as the cap is crossed
+    return bytes(received)
 
 
 def _extract_pages(raw_bytes: bytes, filename: str, mime_type: str) -> list[tuple[str, int | None]]:

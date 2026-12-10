@@ -12,6 +12,8 @@ export const orgApi = {
   getUser: async (id) => unwrap(await axiosClient.get(`/org/users/${id}`)).user,
   // Response includes temporaryPassword exactly once.
   createUser: async (payload) => unwrap(await axiosClient.post('/org/users', payload)),
+  // Per-row results; created rows carry their temporaryPassword exactly once.
+  bulkCreateUsers: async (users) => unwrap(await axiosClient.post('/org/users/bulk', { users })),
   updateUser: async (id, changes) => unwrap(await axiosClient.patch(`/org/users/${id}`, changes)).user,
   resetPassword: async (id) => unwrap(await axiosClient.post(`/org/users/${id}/reset-password`)),
   deactivate: async (id) => unwrap(await axiosClient.post(`/org/users/${id}/deactivate`)).user,

@@ -1,3 +1,6 @@
+import documentsApi from '../../api/documents.api.js';
+import { openDocument } from '../../utils/openDocument.js';
+import toast from 'react-hot-toast';
 import {
   AlertCircle,
   ArrowUpDown,
@@ -71,7 +74,13 @@ function DocumentList({
   };
 
   const handleDownload = async (doc) => {
-    const fileUrl = doc.storage?.url || doc.url;
+    let fileUrl;
+    try {
+      fileUrl = await documentsApi.download(doc.groupId, doc.id);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not download the document');
+      return;
+    }
     if (!fileUrl) return;
 
     const fileName = doc.originalName || doc.name || 'document';
@@ -194,7 +203,7 @@ function DocumentList({
         const status = getDocumentStatusPresentation(rawStatus, progress);
         const fileTypeLabel = formatDocumentType(doc.mimeType, doc.name);
         const formattedSize = formatDocumentSize(doc.size);
-        const fileUrl = doc.storage?.url || doc.url;
+        const fileUrl = doc.groupId && rawStatus !== 'uploading'; // a signed URL is fetched on click
         const DocumentIcon = getDocumentIcon(doc);
         const StatusIcon = status.Icon;
 
@@ -228,16 +237,15 @@ function DocumentList({
               <div className="flex items-center gap-2 shrink-0 flex-wrap opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                 {fileUrl && (
                   <>
-                    <a
-                      href={fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openDocument(doc)}
                       className="flex h-8 w-8 items-center justify-center border-2 border-border bg-background text-primaryText hover:border-groupBlue hover:text-groupBlue transition-colors"
                       title="Preview document"
                       aria-label={`Preview ${doc.name || 'document'}`}
                     >
                       <Eye className="h-4 w-4" strokeWidth={2} />
-                    </a>
+                    </button>
 
                     <button
                       type="button"
