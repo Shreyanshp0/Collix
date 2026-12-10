@@ -39,6 +39,9 @@ function GroupListItem({ group, meta = {} }) {
                 </div>
               </div>
 
+              {group.departmentName && (
+                <p className="mt-1 text-[11px] font-bold uppercase tracking-[0.12em] text-warning truncate">{group.departmentName}</p>
+              )}
               <p className="mt-1 text-[11px] uppercase tracking-[0.12em] text-secondaryText truncate">{group.description}</p>
             </div>
           </div>

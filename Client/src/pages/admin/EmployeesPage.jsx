@@ -7,6 +7,7 @@ import TempPasswordDialog from '../../components/admin/TempPasswordDialog.jsx';
 import LoadingSpinner from '../../components/common/LoadingSpinner.jsx';
 import Modal from '../../components/shared/Modal.jsx';
 import useAuth from '../../hooks/useAuth.jsx';
+import useDepartments from '../../hooks/useDepartments.js';
 import { canManage, ORG_ROLE_LABELS } from '../../lib/orgRoles.js';
 
 const errorMessage = (error, fallback) => error.response?.data?.message || error.message || fallback;
@@ -17,7 +18,9 @@ function formatDate(value) {
 
 function EmployeesPage() {
   const { user } = useAuth();
-  const [filters, setFilters] = useState({ q: '', role: '', status: '' });
+  const { departments } = useDepartments();
+  const departmentName = (id) => departments.find((department) => department.id === id)?.name;
+  const [filters, setFilters] = useState({ q: '', role: '', status: '', departmentId: '' });
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ users: [], pagination: { totalPages: 1, total: 0 } });
   const [loading, setLoading] = useState(true);
@@ -103,7 +106,7 @@ function EmployeesPage() {
         </button>
       </header>
 
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+      <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto_auto]">
         <input className="brutal-input" placeholder="Search name, login ID or email" aria-label="Search employees" value={filters.q} onChange={setFilter('q')} />
         <select className="brutal-input" aria-label="Filter by role" value={filters.role} onChange={setFilter('role')}>
           <option value="">All roles</option>
@@ -113,6 +116,10 @@ function EmployeesPage() {
           <option value="">Any status</option>
           <option value="active">Active</option>
           <option value="deactivated">Deactivated</option>
+        </select>
+        <select className="brutal-input" aria-label="Filter by department" value={filters.departmentId} onChange={setFilter('departmentId')}>
+          <option value="">All departments</option>
+          {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
         </select>
       </div>
 
@@ -139,7 +146,7 @@ function EmployeesPage() {
                     <td className="px-3 py-2 font-mono text-secondaryText">{employee.loginId}</td>
                     <td className="px-3 py-2 text-secondaryText">{employee.email || '—'}</td>
                     <td className="px-3 py-2 text-primaryText">{ORG_ROLE_LABELS[employee.orgRole]}</td>
-                    <td className="px-3 py-2 text-secondaryText">{employee.departmentIds?.length || 0}</td>
+                    <td className="px-3 py-2 text-secondaryText">{(employee.departmentIds || []).map(departmentName).filter(Boolean).join(', ') || '—'}</td>
                     <td className={`px-3 py-2 font-bold uppercase text-xs ${active ? 'text-presenceGreen' : 'text-warning'}`}>{employee.accountStatus}</td>
                     <td className="px-3 py-2 text-secondaryText">{formatDate(employee.lastLoginAt)}</td>
                     <td className="px-3 py-2">
@@ -189,7 +196,7 @@ function EmployeesPage() {
         title={editing?.id ? `Edit ${editing.name}` : 'Add employee'}
       >
         {editing && (
-          <EmployeeForm key={editing.id || 'new'} employee={editing.id ? editing : null} onSubmit={handleSave} onCancel={() => setEditing(null)} submitting={saving} />
+          <EmployeeForm key={editing.id || 'new'} employee={editing.id ? editing : null} departments={departments} onSubmit={handleSave} onCancel={() => setEditing(null)} submitting={saving} />
         )}
       </Modal>
 

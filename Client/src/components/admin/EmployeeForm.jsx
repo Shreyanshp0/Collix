@@ -5,7 +5,7 @@ import { assignableRoles, ORG_ROLE_LABELS } from '../../lib/orgRoles.js';
 const LOGIN_ID_PATTERN = /^[a-z0-9._-]{3,40}$/;
 
 // Create (employee = null) or edit an employee. onSubmit receives only the changed/required fields.
-function EmployeeForm({ employee = null, onSubmit, onCancel, submitting = false }) {
+function EmployeeForm({ employee = null, departments = [], onSubmit, onCancel, submitting = false }) {
   const { orgRole } = useAuth();
   const isEdit = Boolean(employee);
   const [form, setForm] = useState({
@@ -13,6 +13,7 @@ function EmployeeForm({ employee = null, onSubmit, onCancel, submitting = false 
     loginId: employee?.loginId || '',
     email: employee?.email || '',
     orgRole: employee?.orgRole || 'employee',
+    departmentIds: employee?.departmentIds || [],
     passwordMode: 'generate',
     tempPassword: '',
   });
@@ -25,6 +26,7 @@ function EmployeeForm({ employee = null, onSubmit, onCancel, submitting = false 
     event.preventDefault();
     const payload = { name: form.name.trim(), loginId: form.loginId.trim().toLowerCase(), email: form.email.trim() || (isEdit ? null : undefined) };
     if (!isEdit || form.orgRole !== employee.orgRole) payload.orgRole = form.orgRole;
+    payload.departmentIds = form.departmentIds;
     if (!isEdit && form.passwordMode === 'set') payload.tempPassword = form.tempPassword;
     onSubmit(payload);
   };
@@ -68,6 +70,32 @@ function EmployeeForm({ employee = null, onSubmit, onCancel, submitting = false 
           ))}
         </select>
       </label>
+
+      {departments.length > 0 && (
+        <fieldset className="space-y-2 sm:col-span-2">
+          <legend className={label}>Departments</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-primaryText">
+            {departments.map((department) => (
+              <label key={department.id} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="accent-groupBlue"
+                  checked={form.departmentIds.includes(department.id)}
+                  onChange={() => setForm((current) => ({
+                    ...current,
+                    departmentIds: current.departmentIds.includes(department.id)
+                      ? current.departmentIds.filter((id) => id !== department.id)
+                      : [...current.departmentIds, department.id],
+                  }))}
+                  disabled={submitting}
+                />
+                {department.name}
+              </label>
+            ))}
+          </div>
+          {!isEdit && <p className="text-xs text-secondaryText">New employees always join General as well.</p>}
+        </fieldset>
+      )}
 
       {!isEdit && (
         <fieldset className="space-y-2 sm:col-span-2">

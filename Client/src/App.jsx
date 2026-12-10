@@ -5,6 +5,7 @@ import RoleRoute from './components/common/RoleRoute.jsx';
 import { ADMIN_ROLES } from './lib/orgRoles.js';
 import AdminLayout from './pages/admin/AdminLayout.jsx';
 import AuditLogPage from './pages/admin/AuditLogPage.jsx';
+import DepartmentsPage from './pages/admin/DepartmentsPage.jsx';
 import EmployeesPage from './pages/admin/EmployeesPage.jsx';
 import OrgSettingsPage from './pages/admin/OrgSettingsPage.jsx';
 import useAuth from './hooks/useAuth.jsx';
@@ -47,6 +48,7 @@ function App() {
           <Route path="/admin" element={<RoleRoute allow={ADMIN_ROLES}><AdminLayout /></RoleRoute>}>
             <Route index element={<Navigate to="/admin/employees" replace />} />
             <Route path="employees" element={<EmployeesPage />} />
+            <Route path="departments" element={<DepartmentsPage />} />
             <Route path="settings" element={<OrgSettingsPage />} />
             <Route path="audit-log" element={<AuditLogPage />} />
           </Route>

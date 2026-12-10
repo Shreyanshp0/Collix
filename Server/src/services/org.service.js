@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import mongoose from 'mongoose';
 import AuditLog from '../models/AuditLog.js';
 import Organization from '../models/Organization.js';
 import User from '../models/User.js';
@@ -9,6 +10,8 @@ import { escapeRegex, hashPassword, invalidateOrganizationCache } from './auth.s
 import audit from './audit.service.js';
 import { invalidateAccountStatus } from './accountStatus.service.js';
 import groupService from './group.service.js';
+import departmentService, { GENERAL_DEPARTMENT_NAME, slugifyDepartmentName } from './department.service.js';
+import Department from '../models/Department.js';
 import { requireOrgUser } from './orgScope.service.js';
 import { revokeUserSessions } from '../socket/realtime.js';
 
@@ -40,7 +43,7 @@ function duplicateAccountError(error) {
 	return new ConflictError(error.keyPattern?.email ? 'Email is already used in this company' : 'Login ID is already used in this company');
 }
 
-export function createOrgService({ logger = defaultLogger, groups = groupService } = {}) {
+export function createOrgService({ logger = defaultLogger, groups = groupService, departments = departmentService } = {}) {
 	assertLogger(logger);
 
 	async function getOrganization(orgId) {
@@ -82,16 +85,22 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 
 	async function createUser({ orgId, actor, name, loginId, email, orgRole = ORG_ROLES.EMPLOYEE, departmentIds = [], tempPassword, ip }) {
 		assertCanAssignRole(actor, orgRole);
+		const userId = new mongoose.Types.ObjectId();
+		// Every new employee also joins the company's "General" department (and so #General).
+		const general = await Department.findOne({ orgId, slug: slugifyDepartmentName(GENERAL_DEPARTMENT_NAME), archived: false }).select('_id').lean();
+		const wanted = general ? [...departmentIds, String(general._id)] : departmentIds;
+		const departmentChange = await departments.applyUserDepartments({ orgId, userId, before: [], after: wanted });
 		const temporaryPassword = tempPassword || generateTemporaryPassword();
 		let user;
 		try {
 			user = await User.create({
+				_id: userId,
 				orgId,
 				name,
 				loginId,
 				email,
 				orgRole,
-				departmentIds,
+				departmentIds: departmentChange.departmentIds,
 				passwordHash: await hashPassword(temporaryPassword),
 				mustChangePassword: true,
 				createdBy: actor._id,
@@ -99,6 +108,7 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 		} catch (error) {
 			throw duplicateAccountError(error);
 		}
+		await departmentChange.sync();
 		audit.record({ orgId, actorId: actor._id, action: 'user.created', targetType: 'user', targetId: user._id, meta: { loginId, orgRole }, ip });
 		return { user, temporaryPassword };
 	}
@@ -111,8 +121,11 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 		const roleChanged = changes.orgRole !== undefined && changes.orgRole !== previousRole;
 		if (roleChanged) assertCanAssignRole(actor, changes.orgRole);
 
+		const departmentChange = changes.departmentIds === undefined
+			? null
+			: await departments.applyUserDepartments({ orgId, userId: target._id, before: target.departmentIds, after: changes.departmentIds });
 		const fields = ['name', 'email', 'loginId', 'orgRole', 'departmentIds'].filter((field) => changes[field] !== undefined);
-		for (const field of fields) target[field] = changes[field];
+		for (const field of fields) target[field] = field === 'departmentIds' ? departmentChange.departmentIds : changes[field];
 		if (changes.email === null) target.email = undefined;
 		if (roleChanged) target.tokenVersion += 1; // the new role takes effect on the next sign-in
 
@@ -121,6 +134,7 @@ export function createOrgService({ logger = defaultLogger, groups = groupService
 		} catch (error) {
 			throw duplicateAccountError(error);
 		}
+		await departmentChange?.sync();
 		if (roleChanged) {
 			revokeUserSessions(target._id, 'role_changed');
 			audit.record({ orgId, actorId: actor._id, action: 'user.role_changed', targetType: 'user', targetId: target._id, meta: { from: previousRole, to: target.orgRole }, ip });

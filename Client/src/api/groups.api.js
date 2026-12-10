@@ -16,8 +16,8 @@ export const groupsApi = {
     return response.data?.data || response.data;
   },
 
-  create: async ({ name, description, visibility = 'private', aiConfiguration }) => {
-    const response = await axiosClient.post('/groups', { name, description, visibility, aiConfiguration });
+  create: async ({ name, description, visibility = 'private', departmentId, aiConfiguration }) => {
+    const response = await axiosClient.post('/groups', { name, description, visibility, departmentId, aiConfiguration });
     return response.data?.data?.group || response.data?.data || response.data;
   },
 

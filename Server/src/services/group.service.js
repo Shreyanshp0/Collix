@@ -5,13 +5,14 @@ import GroupMember from '../models/GroupMember.js';
 import presenceService from './presence.services.js';
 import workspacePromptService from './rag/workspacePrompt.service.js';
 import { GROUP_PERMISSIONS, hasOrgPermission } from '../constants/permissions.js';
-import { GROUP_ROLES, isOrgAdmin } from '../constants/roles.js';
+import { GROUP_ROLES, isOrgAdmin, ORG_ROLES } from '../constants/roles.js';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { validateGroupRole, validateNewGroup } from '../validators/group.validator.js';
 import eventBus from './eventBus.service.js';
 import User from '../models/User.js';
 import { requireOrgGroup, requireOrgUser } from './orgScope.service.js';
+import Department from '../models/Department.js';
 import audit from './audit.service.js';
 import { closeGroupRoom, removeUserFromGroupRoom } from '../socket/realtime.js';
 
@@ -79,9 +80,18 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 		}
 		if (visibility === 'department') {
 			if (!departmentId) throw new ValidationError('A department is required for department visibility');
-			const ownDepartment = (actor.departmentIds || []).some((id) => idString(id) === idString(departmentId));
-			if (!ownDepartment && !isOrgAdmin(actor.orgRole)) {
-				throw new AuthorizationError('You can only create groups for your own departments');
+			const department = mongoose.isValidObjectId(departmentId)
+				? await Department.findOne({ _id: departmentId, orgId, archived: false }).lean()
+				: null;
+			if (!department) throw new ValidationError('Unknown department');
+			// org_admin+: any department; dept_manager: departments they manage; employee: departments they belong to.
+			const manages = department.managerIds.some((id) => idString(id) === idString(actor._id));
+			const belongs = (actor.departmentIds || []).some((id) => idString(id) === idString(departmentId));
+			const allowed = isOrgAdmin(actor.orgRole) || (actor.orgRole === ORG_ROLES.DEPT_MANAGER ? manages : belongs);
+			if (!allowed) {
+				throw new AuthorizationError(actor.orgRole === ORG_ROLES.DEPT_MANAGER
+					? 'You can only create department groups for departments you manage'
+					: 'You can only create groups for your own departments');
 			}
 		}
 

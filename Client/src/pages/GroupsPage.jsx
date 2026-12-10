@@ -7,6 +7,7 @@ import CreateGroupForm from '../components/groups/CreateGroupForm.jsx';
 import Modal from '../components/shared/Modal.jsx';
 import BrowseGroupsContent from '../components/groups/BrowseGroupsContent.jsx';
 import LoadingSpinner from '../components/common/LoadingSpinner.jsx';
+import useDepartments from '../hooks/useDepartments.js';
 
 function GroupsPage() {
   const [groups, setGroups] = useState([]);
@@ -33,14 +34,21 @@ function GroupsPage() {
     fetchGroups();
   }, []);
 
+  const { departments } = useDepartments();
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return groups.filter(
-      (g) =>
-        (g.name && g.name.toLowerCase().includes(q)) ||
-        (g.description && g.description.toLowerCase().includes(q)),
-    );
-  }, [groups, search]);
+    return groups
+      .filter(
+        (g) =>
+          (g.name && g.name.toLowerCase().includes(q)) ||
+          (g.description && g.description.toLowerCase().includes(q)),
+      )
+      .map((g) => ({ ...g, departmentName: departments.find((d) => d.id === g.departmentId)?.name }));
+  }, [groups, search, departments]);
+
+  const departmentGroups = filtered.filter((g) => g.departmentId);
+  const otherGroups = filtered.filter((g) => !g.departmentId);
 
   return (
     <div className="h-full flex flex-col gap-4">
@@ -81,7 +89,14 @@ function GroupsPage() {
           {loading ? (
             <LoadingSpinner />
           ) : filtered.length > 0 ? (
-            <GroupList groups={filtered} />
+            <div className="space-y-6">
+              {[['Department groups', departmentGroups], ['Other groups', otherGroups]].map(([title, list]) => list.length > 0 && (
+                <section key={title} aria-label={title}>
+                  <h2 className="section-label px-1">{title}</h2>
+                  <GroupList groups={list} />
+                </section>
+              ))}
+            </div>
           ) : (
             <div className="flex h-64 flex-col items-center justify-center rounded-md border-2 border-border bg-surface p-8 text-center shadow-panel">
               <Users className="h-12 w-12 text-secondaryText" strokeWidth={1.5} />

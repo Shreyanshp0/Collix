@@ -115,6 +115,12 @@ Collix is company-only. There is no public registration.
 3. Employees sign in on `/login` with **workspace + login ID + password**. They
    must change the temporary password the first time they sign in.
 4. Groups are private (invite only), department, or company-wide.
+5. Departments are managed in **Admin console → Departments**. Every company
+   starts with **General**, whose `#General` group is company-wide, and every
+   new employee joins it. Each department has a default `#<name>` group that
+   its members join and leave automatically. Department managers can create
+   groups for the departments they manage and change those departments'
+   members.
 
 Companies are fully isolated. Users, groups, messages, documents,
 notifications, AI prompts and vectors are scoped by company. A link to another
@@ -139,6 +145,8 @@ cd ../ai-service
 .venv/bin/python -m scripts.backfill_org_id ../Server/org-backfill-map.json
 ```
 
+The migration also creates the **General** department and its `#General`
+group, and puts every existing user in both.
 Existing users get a login ID equal to their lowercased username. The script
 prints any login IDs it had to change. Everyone must **sign in again** after
 the deploy, because old tokens are no longer accepted.

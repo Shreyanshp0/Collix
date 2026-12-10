@@ -269,7 +269,7 @@ test('9. a tenant-model query without orgId throws', async () => {
 	await assert.rejects(Group.find({}), /Tenant query without orgId/);
 	await assert.rejects(User.findById(A.ownerId), /Tenant query without orgId/);
 	await assert.rejects(Document.countDocuments({ group: A.groupId }), /Tenant query without orgId/);
-	assert.equal(await Group.countDocuments({ orgId: A.orgId }), 1);
+	assert.equal(await Group.countDocuments({ orgId: A.orgId }), 2); // A's group + #General
 });
 
 describe('company happy paths', () => {
@@ -303,7 +303,11 @@ describe('company happy paths', () => {
 		const extra = await request(app).post('/api/v1/groups').set(auth(A.ownerToken)).send({ name: 'Company-wide', visibility: 'org' });
 		const priv = await request(app).post('/api/v1/groups').set(auth(A.ownerToken)).send({ name: 'Secret', visibility: 'private' });
 		const browse = await request(app).get('/api/v1/groups/browse').set(auth(A.employeeToken));
-		assert.deepEqual(browse.body.data.groups.map((g) => g.id), [extra.body.data.group.id]);
+		const discovered = browse.body.data.groups;
+		assert.ok(discovered.some((g) => g.id === extra.body.data.group.id));
+		assert.equal(discovered.some((g) => g.id === priv.body.data.group.id), false);
+		assert.ok(discovered.every((g) => g.visibility === 'org'));
+		assert.equal(discovered.some((g) => g.id === B.groupId), false);
 		assert.equal((await request(app).post(`/api/v1/groups/${priv.body.data.group.id}/join`).set(auth(A.employeeToken))).status, 403);
 		assert.equal((await request(app).post(`/api/v1/groups/${extra.body.data.group.id}/join`).set(auth(A.employeeToken))).status, 201);
 	});

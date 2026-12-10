@@ -2,12 +2,14 @@ import { Building2, Lock, Plus, Users } from 'lucide-react';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
 import groupsApi from '../../api/groups.api.js';
+import useAuth from '../../hooks/useAuth.jsx';
+import useDepartments from '../../hooks/useDepartments.js';
+import { ADMIN_ROLES } from '../../lib/orgRoles.js';
 import AIConfigStep from './AIConfigStep.jsx';
 
 const VISIBILITY_OPTIONS = [
   { value: 'private', label: 'Private', description: 'Only people you add can join.', icon: Lock, iconClass: 'text-groupBlue' },
-  // Enabled once departments exist.
-  { value: 'department', label: 'Department', description: 'Members of one department can find and join.', icon: Users, iconClass: 'text-warning', disabled: true },
+  { value: 'department', label: 'Department', description: 'Members of one department can find and join.', icon: Users, iconClass: 'text-warning' },
   { value: 'org', label: 'Company-wide', description: 'Anyone in your company can find and join.', icon: Building2, iconClass: 'text-presenceGreen' },
 ];
 
@@ -15,6 +17,15 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
   const [groupName, setGroupName] = useState('');
   const [description, setDescription] = useState('');
   const [visibility, setVisibility] = useState('private');
+  const [departmentId, setDepartmentId] = useState('');
+  const { user, orgRole } = useAuth();
+  const { departments } = useDepartments();
+  // Mirrors the server: admins pick any department, managers the ones they manage, employees their own.
+  const allowedDepartments = departments.filter((department) => {
+    if (ADMIN_ROLES.includes(orgRole)) return true;
+    if (orgRole === 'dept_manager') return department.managers.some((manager) => manager.id === user?.id);
+    return (user?.departmentIds || []).includes(department.id);
+  });
   const [aiConfig, setAiConfig] = useState({
     workspaceDomain: 'general',
     persona: 'mentor',
@@ -33,6 +44,10 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
       toast.error('Enter a group name.');
       return;
     }
+    if (visibility === 'department' && !departmentId) {
+      toast.error('Choose a department.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -40,6 +55,7 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
         name: trimmedName,
         description: description.trim(),
         visibility,
+        departmentId: visibility === 'department' ? departmentId : undefined,
         aiConfiguration: aiConfig,
       });
       toast.success(`Created group: ${group.name || trimmedName}`);
@@ -105,7 +121,9 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
           </label>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Visibility">
-            {VISIBILITY_OPTIONS.map(({ value, label, description, icon: Icon, iconClass, disabled }) => (
+            {VISIBILITY_OPTIONS.map(({ value, label, description, icon: Icon, iconClass }) => {
+              const disabled = value === 'department' && !allowedDepartments.length;
+              return (
               <label
                 key={value}
                 className={`flex items-start gap-3 rounded-sm border-2 p-3 transition-colors ${
@@ -129,9 +147,22 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
                   <p className="text-[11px] leading-4 text-secondaryText">{description}</p>
                 </div>
               </label>
-            ))}
+              );
+            })}
           </div>
         </div>
+
+        {visibility === 'department' && (
+          <label className="block space-y-1">
+            <span className="block text-xs font-bold uppercase tracking-[0.12em] text-secondaryText">Department</span>
+            <select className="brutal-input w-full" value={departmentId} onChange={(event) => setDepartmentId(event.target.value)} disabled={submitting} required>
+              <option value="">Choose a department…</option>
+              {allowedDepartments.map((department) => (
+                <option key={department.id} value={department.id}>{department.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <AIConfigStep value={aiConfig} onChange={setAiConfig} disabled={submitting} />
       </div>

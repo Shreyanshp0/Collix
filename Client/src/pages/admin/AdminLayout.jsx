@@ -4,8 +4,7 @@ import useAuth from '../../hooks/useAuth.jsx';
 
 const NAV = [
   { to: '/admin/employees', label: 'Employees', icon: Users },
-  // Departments arrive in Phase 3.
-  { to: null, label: 'Departments', icon: Building2 },
+  { to: '/admin/departments', label: 'Departments', icon: Building2 },
   { to: '/admin/settings', label: 'Settings', icon: Settings },
   { to: '/admin/audit-log', label: 'Audit log', icon: ScrollText },
 ];

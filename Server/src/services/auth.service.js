@@ -3,12 +3,15 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import Organization from '../models/Organization.js';
 import User from '../models/User.js';
+import Department from '../models/Department.js';
+import Group from '../models/Group.js';
 import GroupMember from '../models/GroupMember.js';
 import { ORG_ROLES } from '../constants/roles.js';
 import { AuthenticationError, ConflictError, ValidationError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import audit from './audit.service.js';
 import { requireOrgGroup } from './orgScope.service.js';
+import { buildDepartmentDocs, GENERAL_DEPARTMENT_NAME } from './department.service.js';
 
 const SALT_ROUNDS = 10;
 const ORG_CACHE_TTL_MS = 60_000;
@@ -111,12 +114,16 @@ function isTransactionUnsupported(error) {
 export function createAuthService({ logger = defaultLogger } = {}) {
 	assertLogger(logger);
 
-	async function createOrganizationWithOwner(organizationDoc, ownerDoc) {
+	// Company, owner, and the "General" department with its company-wide #General group, all or nothing.
+	async function createOrganizationWithOwner(organizationDoc, ownerDoc, general) {
 		const session = await mongoose.startSession();
 		try {
 			await session.withTransaction(async () => {
 				await Organization.create([organizationDoc], { session });
 				await User.create([ownerDoc], { session });
+				await Department.create([general.department], { session });
+				await Group.create([general.group], { session });
+				await GroupMember.create([general.membership], { session });
 			});
 			return;
 		} catch (error) {
@@ -126,13 +133,24 @@ export function createAuthService({ logger = defaultLogger } = {}) {
 			await session.endSession();
 		}
 		// Standalone mongod: create-then-compensate, as group.service.createGroup does.
+		const orgId = organizationDoc._id;
 		await Organization.create(organizationDoc);
 		try {
 			await User.create(ownerDoc);
+			await Department.create(general.department);
+			await Group.create(general.group);
+			await GroupMember.create(general.membership);
 		} catch (error) {
-			await Organization.deleteOne({ _id: organizationDoc._id }).catch((cleanupError) => {
-				logger.error('Failed to clean up partially created company', { error: cleanupError, orgId: organizationDoc._id.toString() });
-			});
+			const cleanup = await Promise.allSettled([
+				Organization.deleteOne({ _id: orgId }),
+				User.deleteMany({ orgId }),
+				Department.deleteMany({ orgId }),
+				Group.deleteMany({ orgId }),
+				GroupMember.deleteMany({ orgId }),
+			]);
+			for (const result of cleanup.filter((r) => r.status === 'rejected')) {
+				logger.error('Failed to clean up partially created company', { error: result.reason, orgId: orgId.toString() });
+			}
 			throw error;
 		}
 	}
@@ -143,6 +161,7 @@ export function createAuthService({ logger = defaultLogger } = {}) {
 		const orgId = new mongoose.Types.ObjectId();
 		const ownerId = new mongoose.Types.ObjectId();
 		const now = new Date();
+		const general = buildDepartmentDocs({ orgId, ownerId, name: GENERAL_DEPARTMENT_NAME, groupVisibility: 'org' });
 		try {
 			await createOrganizationWithOwner(
 				{ _id: orgId, name: companyName, slug, ownerId },
@@ -154,9 +173,11 @@ export function createAuthService({ logger = defaultLogger } = {}) {
 					email: email || undefined,
 					passwordHash: await hashPassword(password),
 					orgRole: ORG_ROLES.OWNER,
+					departmentIds: [general.department._id],
 					passwordChangedAt: now,
 					lastLoginAt: now,
 				},
+				general,
 			);
 		} catch (error) {
 			if (error?.code === 11000) throw new ConflictError('Workspace URL is taken');

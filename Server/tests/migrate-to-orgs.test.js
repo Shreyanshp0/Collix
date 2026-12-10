@@ -41,14 +41,25 @@ test('migrates into one default company and is idempotent', async () => {
 	assert.equal(alice.presence, 'online');
 	assert.equal(alice.status, undefined);
 	assert.equal((await db.collection('users').findOne({ username: 'bob smith' })).loginId, 'bob-smith');
-	assert.equal((await db.collection('groups').findOne({})).visibility, 'org');
-	for (const name of ['groups', 'documents', 'messages']) {
+	assert.equal((await db.collection('groups').findOne({ name: 'g' })).visibility, 'org');
+	for (const name of ['documents', 'messages']) {
 		assert.equal(await db.collection(name).countDocuments({ orgId: org._id }), 1, name);
 	}
+	assert.equal(await db.collection('groups').countDocuments({ orgId: org._id }), 2); // legacy group + #General
 	assert.deepEqual(Object.values(first.mapping), [org._id.toString()]);
+
+	const general = await db.collection('departments').findOne({ orgId: org._id, slug: 'general' });
+	assert.ok(general);
+	const generalGroup = await db.collection('groups').findOne({ _id: general.defaultGroupId });
+	assert.equal(generalGroup.visibility, 'org');
+	assert.equal(generalGroup.name, '#General');
+	assert.equal(await db.collection('users').countDocuments({ departmentIds: general._id }), 2);
+	assert.equal(await db.collection('groupmembers').countDocuments({ group: general.defaultGroupId }), 2);
 
 	const second = await migrate({ env: {}, log: quiet });
 	assert.equal(second.created, false);
 	assert.equal(second.users, 0);
 	assert.equal(await db.collection('organizations').countDocuments(), 1);
+	assert.equal(await db.collection('departments').countDocuments(), 1);
+	assert.equal(await db.collection('groupmembers').countDocuments(), 2);
 });

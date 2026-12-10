@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
 // Registered so syncIndexes() builds every company-scoped index.
 import '../src/models/AuditLog.js';
+import '../src/models/Department.js';
+import { buildDepartmentDocs, GENERAL_DEPARTMENT_NAME, slugifyDepartmentName } from '../src/services/department.service.js';
 import '../src/models/Document.js';
 import '../src/models/Group.js';
 import '../src/models/GroupMember.js';
@@ -75,6 +77,32 @@ export async function migrate({ db = mongoose.connection.db, dryRun = false, env
 		if (!dryRun) await users.updateOne({ _id: user._id }, update);
 	}
 	summary.users = legacyUsers.length;
+
+	// 3b. "General" department with a company-wide #General group; every migrated user joins both.
+	const departments = db.collection('departments');
+	let general = await departments.findOne({ orgId, slug: slugifyDepartmentName(GENERAL_DEPARTMENT_NAME) });
+	if (!general && owner) {
+		const docs = buildDepartmentDocs({ orgId, ownerId: owner._id, name: GENERAL_DEPARTMENT_NAME, groupVisibility: 'org' });
+		const now = new Date();
+		general = docs.department;
+		summary.generalDepartmentCreated = true;
+		if (!dryRun) {
+			await departments.insertOne({ ...docs.department, archived: false, createdAt: now, updatedAt: now });
+			await db.collection('groups').insertOne({ ...docs.group, archived: false, image: null, aiConfiguration: {}, promptTemplate: null, createdAt: now, updatedAt: now });
+			await db.collection('groupmembers').insertOne({ ...docs.membership, joinedAt: now, muted: false, banned: false, nickname: null, lastReadMessage: null, createdAt: now, updatedAt: now });
+		}
+	}
+	if (general && legacyUsers.length && !dryRun) {
+		const userIds = legacyUsers.map((u) => u._id);
+		await users.updateMany({ _id: { $in: userIds } }, { $addToSet: { departmentIds: general._id } });
+		await db.collection('groupmembers').bulkWrite(userIds.map((user) => ({
+			updateOne: {
+				filter: { group: general.defaultGroupId, user },
+				update: { $setOnInsert: { orgId, group: general.defaultGroupId, user, role: 'member', joinedAt: new Date(), muted: false, banned: false } },
+				upsert: true,
+			},
+		})));
+	}
 
 	// 4. Tenant collections; public groups become company-wide.
 	for (const name of TENANT_COLLECTIONS) {
