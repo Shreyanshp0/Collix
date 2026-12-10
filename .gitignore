@@ -7,9 +7,28 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
+# Dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+
+# Local environment files (keep example templates trackable)
+.env
+.env.*
+!.env.example
+
+# Python environments and bytecode
+.venv/
+__pycache__/
+*.py[cod]
+
+# Generated runtime data
+/Server/uploads/*
+!/Server/uploads/.gitkeep
+/Server/vectorstores/*
+!/Server/vectorstores/.gitkeep
+
+# Local-only files
 *.local
 
 # Editor directories and files
@@ -22,7 +41,3 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-.env
-.venv/
-__pycache__/
-*.py[cod]
