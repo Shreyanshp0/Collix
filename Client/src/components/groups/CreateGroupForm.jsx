@@ -126,7 +126,7 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
               return (
               <label
                 key={value}
-                className={`flex items-start gap-3 rounded-sm border-2 p-3 transition-colors ${
+                className={`flex flex-col items-start gap-2 rounded-sm border-2 p-3 transition-colors ${
                   disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
                 } ${visibility === value ? 'border-groupBlue bg-[#0f131b]' : 'border-border bg-background'}`}
               >
@@ -139,10 +139,10 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
                   className="mt-0.5 accent-groupBlue"
                   disabled={submitting || disabled}
                 />
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5 font-bold uppercase text-xs text-primaryText">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex min-w-0 items-center gap-1.5 font-bold uppercase text-xs text-primaryText">
                     <Icon className={`h-3.5 w-3.5 ${iconClass}`} aria-hidden="true" />
-                    <span>{label}</span>
+                    <span className="min-w-0 break-words">{label}</span>
                   </div>
                   <p className="text-[11px] leading-4 text-secondaryText">{description}</p>
                 </div>
@@ -164,7 +164,9 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
           </label>
         )}
 
-        <AIConfigStep value={aiConfig} onChange={setAiConfig} disabled={submitting} />
+        <div className="mt-2">
+          <AIConfigStep value={aiConfig} onChange={setAiConfig} disabled={submitting} />
+        </div>
       </div>
 
       <div className="mt-4 flex items-center justify-end gap-2">
