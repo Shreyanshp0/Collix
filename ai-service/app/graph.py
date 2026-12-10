@@ -31,6 +31,7 @@ def is_prompt_too_large(err: Exception) -> bool:
 
 
 class RagState(TypedDict, total=False):
+    org_id: str
     group_id: str
     question: str
     group_name: str
@@ -85,6 +86,7 @@ def retrieve_node(state: RagState) -> RagState:
     chunk_limit = state.get("context_chunk_limit", settings.ai_context_chunk_limit)
 
     raw_results = search_group_chunks(
+        org_id=str(state["org_id"]),
         group_id=str(state["group_id"]),
         query_vector=embed_query(state["question"]),
         limit=k,

@@ -6,14 +6,21 @@ import GroupMember from '../src/models/GroupMember.js';
 import { createDocumentService } from '../src/services/document.service.js';
 import { createDocumentProcessor } from '../src/services/rag/documentProcessor.service.js';
 import { DOCUMENT_PROCESSING_STATUS } from '../src/constants/documentStatus.js';
+import mongoose from 'mongoose';
+
+const orgId = new mongoose.Types.ObjectId().toString();
+const docId = new mongoose.Types.ObjectId().toString();
+const groupId = new mongoose.Types.ObjectId().toString();
+const userId = new mongoose.Types.ObjectId().toString();
 
 test('reprocessDocument re-enqueues a failed document without duplicating it', async () => {
 	let savedCount = 0;
 	let enqueuedId = null;
 	const doc = {
-		_id: 'doc-1',
-		group: 'group-1',
-		uploadedBy: 'user-1',
+		_id: docId,
+		orgId,
+		group: groupId,
+		uploadedBy: userId,
 		name: 'components.md',
 		originalName: 'components.md',
 		mimeType: 'text/markdown',
@@ -30,14 +37,14 @@ test('reprocessDocument re-enqueues a failed document without duplicating it', a
 		},
 	};
 
-	const origFindDoc = Document.findById;
-	const origFindGroup = Group.findById;
+	const origFindDoc = Document.findOne;
+	const origFindGroup = Group.findOne;
 	const origFindMember = GroupMember.findOne;
 	const origFetch = globalThis.fetch;
 
-	Document.findById = async (id) => (id === 'doc-1' ? doc : null);
-	Group.findById = () => ({ lean: async () => ({ _id: 'group-1', isArchived: false }) });
-	GroupMember.findOne = () => ({ lean: async () => ({ group: 'group-1', user: 'user-1', status: 'active', role: 'owner' }) });
+	Document.findOne = async (filter) => (filter._id === docId && filter.orgId === orgId ? doc : null);
+	Group.findOne = async (filter) => (filter.orgId === orgId ? { _id: groupId, orgId, archived: false } : null);
+	GroupMember.findOne = () => ({ lean: async () => ({ group: groupId, user: userId, role: 'owner' }) });
 	globalThis.fetch = async () => ({ ok: true, json: async () => ({ chunkCount: 2, vectorIds: ['v1', 'v2'] }) });
 
 	try {
@@ -50,24 +57,24 @@ test('reprocessDocument re-enqueues a failed document without duplicating it', a
 		const mod = await import('../src/services/rag/documentProcessor.service.js');
 		mod.default.enqueueDocument = (id) => { enqueuedId = id; };
 		try {
-			const dto = await svc.reprocessDocument({ userId: 'user-1', documentId: 'doc-1' });
+			const dto = await svc.reprocessDocument({ orgId, userId, documentId: docId });
 			assert.equal(savedCount, 1);
 			assert.equal(doc.processingStatus, DOCUMENT_PROCESSING_STATUS.QUEUED);
 			assert.equal(doc.metadata.processingError, null);
-			assert.equal(enqueuedId, 'doc-1');
+			assert.equal(enqueuedId, docId);
 			assert.equal(dto.status, DOCUMENT_PROCESSING_STATUS.QUEUED);
 		} finally {
 			mod.default.enqueueDocument = origEnqueue;
 		}
 
 		// Verify processor transitions PROCESSING -> READY only after /ingest succeeds
-		await processor.processDocument('doc-1');
+		await processor.processDocument(docId, orgId);
 		assert.equal(doc.processingStatus, DOCUMENT_PROCESSING_STATUS.READY);
 		assert.equal(doc.metadata.vectorized, true);
 		assert.deepEqual(doc.vectorIds, ['v1', 'v2']);
 	} finally {
-		Document.findById = origFindDoc;
-		Group.findById = origFindGroup;
+		Document.findOne = origFindDoc;
+		Group.findOne = origFindGroup;
 		GroupMember.findOne = origFindMember;
 		globalThis.fetch = origFetch;
 	}

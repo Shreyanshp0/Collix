@@ -29,20 +29,24 @@ export function computeFingerprint(aiConfig = {}) {
 	return crypto.createHash('sha256').update(jsonString).digest('hex');
 }
 
+// shortcut: in-process prompt cache, single instance only; move to Redis before scaling out
 const promptMemoryCache = new Map();
 
-export async function getOrCreateWorkspacePrompt(aiConfig = {}, logger = defaultLogger) {
+// Templates are per company: identical configurations in two companies never share a template.
+export async function getOrCreateWorkspacePrompt(orgId, aiConfig = {}, logger = defaultLogger) {
+	if (!orgId) throw new Error('orgId is required for workspace prompts');
 	const fingerprint = computeFingerprint(aiConfig);
+	const cacheKey = `${orgId}:${fingerprint}`;
 
-	if (promptMemoryCache.has(fingerprint)) {
-		return promptMemoryCache.get(fingerprint);
+	if (promptMemoryCache.has(cacheKey)) {
+		return promptMemoryCache.get(cacheKey);
 	}
 
-	const existingTemplate = await PromptTemplate.findOne({ fingerprint });
+	const existingTemplate = await PromptTemplate.findOne({ orgId, fingerprint });
 	if (existingTemplate) {
 		existingTemplate.usageCount += 1;
 		void existingTemplate.save().catch(() => {});
-		promptMemoryCache.set(fingerprint, existingTemplate);
+		promptMemoryCache.set(cacheKey, existingTemplate);
 		return existingTemplate;
 	}
 
@@ -76,17 +80,25 @@ export async function getOrCreateWorkspacePrompt(aiConfig = {}, logger = default
 		logger.warn('Failed to fetch workspace prompt from AI service, using fallback', { error: err.message });
 	}
 
-	const newTemplate = await PromptTemplate.create({
-		fingerprint,
-		preferences: aiConfig,
-		behavior,
-		compiledPrompt,
-		generator,
-		promptVersion: 1,
-		usageCount: 1,
-	});
+	let newTemplate;
+	try {
+		newTemplate = await PromptTemplate.create({
+			orgId,
+			fingerprint,
+			preferences: aiConfig,
+			behavior,
+			compiledPrompt,
+			generator,
+			promptVersion: 1,
+			usageCount: 1,
+		});
+	} catch (error) {
+		// Concurrent creation of the same template in the same company.
+		if (error?.code !== 11000) throw error;
+		newTemplate = await PromptTemplate.findOne({ orgId, fingerprint });
+	}
 
-	promptMemoryCache.set(fingerprint, newTemplate);
+	promptMemoryCache.set(cacheKey, newTemplate);
 	return newTemplate;
 }
 

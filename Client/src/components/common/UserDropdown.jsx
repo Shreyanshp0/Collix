@@ -1,23 +1,17 @@
-import { ChevronDown, LogOut, Settings, User } from 'lucide-react';
+import { ChevronDown, LogOut, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAuth from '../../hooks/useAuth.jsx';
 
-function truncateEmail(email = '') {
-  if (!email) return '';
-
-  const [local, domain] = email.split('@');
-
-  if (!local || !domain) return email;
-
-  const shortLocal =
-    local.length > 10 ? `${local.slice(0, 10)}...` : local;
-
-  return `${shortLocal}@${domain}`;
-}
+const ROLE_LABELS = {
+  org_owner: 'Owner',
+  org_admin: 'Admin',
+  dept_manager: 'Department manager',
+  employee: 'Employee',
+};
 
 export default function UserDropdown() {
-  const { user, logout } = useAuth();
+  const { user, organization, orgRole, logout } = useAuth();
   const navigate = useNavigate();
 
   const [open, setOpen] = useState(false);
@@ -38,10 +32,12 @@ export default function UserDropdown() {
     return () => document.removeEventListener('mousedown', onDoc);
   }, []);
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     navigate('/login');
   };
+
+  const isOrgAdmin = orgRole === 'org_owner' || orgRole === 'org_admin';
 
   const displayName =
     user?.displayName ||
@@ -49,9 +45,7 @@ export default function UserDropdown() {
     user?.username ||
     'You';
 
-  const handle = user?.username
-    ? `@${user.username}`
-    : '';
+  const handle = user?.loginId ? `@${user.loginId}` : '';
 
   return (
     <div className="relative" ref={ref}>
@@ -98,15 +92,16 @@ export default function UserDropdown() {
                 {displayName}
               </p>
 
-              <p className="mt-1 truncate text-[11px] uppercase tracking-[0.12em] text-secondaryText">
-                {truncateEmail(user?.email)}
-              </p>
-
               {handle && (
-                <p className="mt-1 truncate text-[11px] uppercase tracking-[0.12em] text-groupBlue">
+                <p className="mt-1 truncate text-[11px] tracking-[0.12em] text-groupBlue">
                   {handle}
                 </p>
               )}
+
+              <p className="mt-1 truncate text-[11px] uppercase tracking-[0.12em] text-secondaryText">
+                {ROLE_LABELS[orgRole] || 'Member'}
+                {organization?.name ? ` · ${organization.name}` : ''}
+              </p>
 
             </div>
 
@@ -114,35 +109,25 @@ export default function UserDropdown() {
 
           <div className="border-t-2 border-border" />
 
-          {/* Menu */}
+          {isOrgAdmin && (
+            <>
+              <div className="p-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    navigate('/admin');
+                  }}
+                  className="flex w-full items-center gap-3 px-3 py-3 text-left text-sm font-bold uppercase tracking-[0.12em] text-primaryText transition-colors hover:bg-white/5"
+                >
+                  <ShieldCheck className="h-4 w-4" strokeWidth={2.25} />
+                  Admin console
+                </button>
+              </div>
 
-          <div className="p-2">
-
-            <button
-              className="flex w-full items-center gap-3 px-3 py-3 text-left text-sm font-bold uppercase tracking-[0.12em] text-primaryText transition-colors hover:bg-white/5"
-            >
-              <User
-                className="h-4 w-4"
-                strokeWidth={2.25}
-              />
-
-              Profile
-            </button>
-
-            <button
-              className="flex w-full items-center gap-3 px-3 py-3 text-left text-sm font-bold uppercase tracking-[0.12em] text-primaryText transition-colors hover:bg-white/5"
-            >
-              <Settings
-                className="h-4 w-4"
-                strokeWidth={2.25}
-              />
-
-              Preferences
-            </button>
-
-          </div>
-
-          <div className="border-t-2 border-border" />
+              <div className="border-t-2 border-border" />
+            </>
+          )}
 
           {/* Logout */}
 

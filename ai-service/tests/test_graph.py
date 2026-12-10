@@ -38,6 +38,7 @@ class RagGraphTests(unittest.IsolatedAsyncioTestCase):
         ):
             result = await graph.rag_graph.ainvoke(
                 {
+                    "org_id": "org-a",
                     "group_id": "group-a",
                     "question": "When is the release?",
                     "recent_messages": [],
@@ -50,6 +51,7 @@ class RagGraphTests(unittest.IsolatedAsyncioTestCase):
                 }
             )
 
+        self.assertEqual(search.call_args.kwargs["org_id"], "org-a")
         self.assertEqual(search.call_args.kwargs["group_id"], "group-a")
         self.assertEqual(result["answer"], "The notes say ship on Friday.")
         self.assertEqual(result["citations"][0]["documentId"], "doc-a")

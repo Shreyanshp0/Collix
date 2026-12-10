@@ -9,6 +9,7 @@ from app.qdrant_store import delete_document_vectors, initialize_qdrant, search_
 class QdrantCloudIntegrationTests(unittest.TestCase):
     def test_upsert_tenant_isolation_retrieval_and_delete(self):
         initialize_qdrant()
+        org_id = f"collix-test-org-{uuid.uuid4()}"
         group_id = f"collix-test-{uuid.uuid4()}"
         other_group_id = f"collix-test-{uuid.uuid4()}"
         document_id = str(uuid.uuid4())
@@ -25,20 +26,20 @@ class QdrantCloudIntegrationTests(unittest.TestCase):
 
         try:
             point_ids = upsert_document_chunks(
-                group_id=group_id,
+                org_id=org_id, group_id=group_id,
                 document_id=document_id,
                 chunks=chunks,
                 embeddings=[vector],
             )
             self.assertEqual(len(point_ids), 1)
             own_results = search_group_chunks(
-                group_id=group_id,
+                org_id=org_id, group_id=group_id,
                 query_vector=vector,
                 limit=5,
                 score_threshold=0.5,
             )
             other_results = search_group_chunks(
-                group_id=other_group_id,
+                org_id=org_id, group_id=other_group_id,
                 query_vector=vector,
                 limit=5,
                 score_threshold=0.5,
@@ -46,16 +47,23 @@ class QdrantCloudIntegrationTests(unittest.TestCase):
 
             self.assertEqual([result["payload"]["documentId"] for result in own_results], [document_id])
             self.assertEqual(other_results, [])
-            self.assertEqual(delete_document_vectors(group_id=group_id, document_id=document_id), 1)
+            other_org_results = search_group_chunks(
+                org_id=f"collix-test-org-{uuid.uuid4()}", group_id=group_id,
+                query_vector=vector,
+                limit=5,
+                score_threshold=0.5,
+            )
+            self.assertEqual(other_org_results, [])
+            self.assertEqual(delete_document_vectors(org_id=org_id, group_id=group_id, document_id=document_id), 1)
             after_delete = search_group_chunks(
-                group_id=group_id,
+                org_id=org_id, group_id=group_id,
                 query_vector=vector,
                 limit=5,
                 score_threshold=0.5,
             )
             self.assertEqual(after_delete, [])
         finally:
-            delete_document_vectors(group_id=group_id, document_id=document_id)
+            delete_document_vectors(org_id=org_id, group_id=group_id, document_id=document_id)
 
 
 if __name__ == "__main__":

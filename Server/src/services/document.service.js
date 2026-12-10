@@ -1,13 +1,14 @@
 import documentProcessor from './rag/documentProcessor.service.js';
 import Document from '../models/Document.js';
 import GroupMember from '../models/GroupMember.js';
-import Group from '../models/Group.js';
+import mongoose from 'mongoose';
 import { AuthorizationError, ConflictError, DependencyError, NotFoundError, ValidationError } from '../utils/AppError.js';
 import { DOCUMENT_PROCESSING_STATUS, DOCUMENT_PROCESSING_STATUS_VALUES } from '../constants/documentStatus.js';
 import { UPLOAD_CONSTANTS } from '../constants/upload.js';
 import storageProvider from '../providers/storage/storage.provider.js';
 import { toDocumentDto } from '../mappers/document.mapper.js';
-import { GROUP_ROLES } from '../constants/roles.js';
+import { GROUP_ROLES, isOrgAdmin } from '../constants/roles.js';
+import { requireOrgGroup } from './orgScope.service.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import eventBus from './eventBus.service.js';
 import { getIO } from '../socket/index.js';
@@ -26,17 +27,13 @@ function buildDocumentMetadata(file) {
 	};
 }
 
-async function ensureGroupAccess({ userId, groupId }) {
+async function ensureGroupAccess({ orgId, userId, groupId }) {
 	if (!userId || !groupId) {
 		throw new ValidationError('User and group context are required');
 	}
 
-	const group = await Group.findById(groupId).lean();
-	if (!group) {
-		throw new NotFoundError('Group');
-	}
-
-	const membership = await GroupMember.findOne({ group: groupId, user: userId, banned: false }).lean();
+	const group = await requireOrgGroup(orgId, groupId);
+	const membership = await GroupMember.findOne({ orgId, group: groupId, user: userId, banned: false }).lean();
 	if (!membership) {
 		throw new AuthorizationError('You do not have access to this group');
 	}
@@ -47,7 +44,14 @@ async function ensureGroupAccess({ userId, groupId }) {
 export function createDocumentService({ provider = storageProvider, logger = defaultLogger } = {}) {
 	assertLogger(logger);
 
-	async function uploadDocument({ userId, groupId, files }) {
+	async function findOrgDocument(orgId, documentId) {
+		if (!mongoose.isValidObjectId(documentId)) throw new NotFoundError('Document');
+		const document = await Document.findOne({ _id: documentId, orgId });
+		if (!document) throw new NotFoundError('Document');
+		return document;
+	}
+
+	async function uploadDocument({ orgId, userId, groupId, files }) {
 		if (!Array.isArray(files) || files.length === 0) {
 			throw new ValidationError('At least one document is required');
 		}
@@ -56,7 +60,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 			throw new ValidationError(`You can upload up to ${UPLOAD_CONSTANTS.MAX_FILES} files at once`);
 		}
 
-		const { group, membership } = await ensureGroupAccess({ userId, groupId });
+		const { membership } = await ensureGroupAccess({ orgId, userId, groupId });
 		if (!membership || ![GROUP_ROLES.OWNER, GROUP_ROLES.ADMIN, GROUP_ROLES.MODERATOR, GROUP_ROLES.MEMBER].includes(membership.role)) {
 			throw new AuthorizationError('You do not have permission to upload documents to this group');
 		}
@@ -88,6 +92,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 			try {
 				const storageResult = await provider.uploadFile(file, { folder: `collix/groups/${groupId}` });
 				const document = await Document.create({
+					orgId,
 					group: groupId,
 					uploadedBy: userId,
 					name: file.originalname,
@@ -123,6 +128,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 				});
 
 				eventBus.publish('DOCUMENT_UPLOADED', {
+					orgId: orgId.toString(),
 					documentId: document._id.toString(),
 					groupId: groupId.toString(),
 					uploadedBy: userId.toString(),
@@ -133,7 +139,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 				createdDocs.push(document);
 
 				try {
-					documentProcessor.enqueueDocument(document._id);
+					documentProcessor.enqueueDocument(document._id, orgId);
 				} catch (queueErr) {
 					logger.error('Failed to enqueue document for knowledge processing', {
 						documentId: document._id.toString(),
@@ -155,41 +161,40 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		const io = getIO();
 		if (io) {
 			dtos.forEach((doc) => {
-				io.to(groupId.toString()).emit(SOCKET_EVENTS.DOCUMENT_CREATED, { document: doc });
+				io.to(`group:${groupId}`).emit(SOCKET_EVENTS.DOCUMENT_CREATED, { document: doc });
 			});
 		}
 		return dtos;
 	}
 
-	async function listDocuments({ userId, groupId }) {
-		await ensureGroupAccess({ userId, groupId });
-		const documents = await Document.find({ group: groupId })
+	async function listDocuments({ orgId, userId, groupId }) {
+		await ensureGroupAccess({ orgId, userId, groupId });
+		const documents = await Document.find({ orgId, group: groupId })
 			.populate('uploadedBy', 'name username avatar')
 			.sort({ uploadedAt: -1 })
 			.lean();
 		return documents.map((document) => toDocumentDto(document));
 	}
 
-	async function getDocument({ userId, documentId }) {
-		const document = await Document.findById(documentId)
-			.populate('uploadedBy', 'name username avatar')
-			.lean();
-		if (!document) {
-			throw new NotFoundError('Document');
-		}
-		await ensureGroupAccess({ userId, groupId: document.group });
+	async function getDocument({ orgId, userId, documentId }) {
+		const document = await findOrgDocument(orgId, documentId);
+		await ensureGroupAccess({ orgId, userId, groupId: document.group });
+		await document.populate('uploadedBy', 'name username avatar');
 		return toDocumentDto(document);
 	}
 
-	async function deleteDocument({ userId, documentId }) {
-		const document = await Document.findById(documentId);
-		if (!document) {
-			throw new NotFoundError('Document');
-		}
+	async function deleteDocument({ orgId, userId, orgRole, documentId }) {
+		const document = await findOrgDocument(orgId, documentId);
 
-		const { membership } = await ensureGroupAccess({ userId, groupId: document.group });
-		const isUploader = getId(document.uploadedBy) === getId(userId);
-		const canDelete = isUploader || [GROUP_ROLES.OWNER, GROUP_ROLES.ADMIN].includes(membership.role);
+		// Company admins may delete any document in their company without being a group member.
+		let canDelete = isOrgAdmin(orgRole);
+		if (canDelete) {
+			await requireOrgGroup(orgId, document.group);
+		} else {
+			const { membership } = await ensureGroupAccess({ orgId, userId, groupId: document.group });
+			const isUploader = getId(document.uploadedBy) === getId(userId);
+			canDelete = isUploader || [GROUP_ROLES.OWNER, GROUP_ROLES.ADMIN].includes(membership.role);
+		}
 
 		if (!canDelete) {
 			throw new AuthorizationError('You do not have permission to delete this document');
@@ -208,6 +213,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 				'X-AI-Service-Token': aiServiceToken,
 			},
 			body: JSON.stringify({
+				orgId: document.orgId.toString(),
 				groupId: document.group.toString(),
 				documentId: document._id.toString(),
 			}),
@@ -226,10 +232,10 @@ export function createDocumentService({ provider = storageProvider, logger = def
 			}
 		}
 
-		await Document.deleteOne({ _id: documentId });
+		await Document.deleteOne({ _id: documentId, orgId });
 		const io = getIO();
 		if (io && document.group) {
-			io.to(document.group.toString()).emit(SOCKET_EVENTS.DOCUMENT_DELETED, {
+			io.to(`group:${document.group}`).emit(SOCKET_EVENTS.DOCUMENT_DELETED, {
 				documentId: documentId.toString(),
 				groupId: document.group.toString(),
 			});
@@ -237,13 +243,10 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		return { success: true };
 	}
 
-	async function reprocessDocument({ userId, documentId }) {
-		const document = await Document.findById(documentId);
-		if (!document) {
-			throw new NotFoundError('Document');
-		}
+	async function reprocessDocument({ orgId, userId, documentId }) {
+		const document = await findOrgDocument(orgId, documentId);
 
-		const { membership } = await ensureGroupAccess({ userId, groupId: document.group });
+		const { membership } = await ensureGroupAccess({ orgId, userId, groupId: document.group });
 		const isUploader = getId(document.uploadedBy) === getId(userId);
 		const canReprocess = isUploader || [GROUP_ROLES.OWNER, GROUP_ROLES.ADMIN].includes(membership.role);
 		if (!canReprocess) {
@@ -261,7 +264,7 @@ export function createDocumentService({ provider = storageProvider, logger = def
 		};
 		await document.save();
 
-		documentProcessor.enqueueDocument(document._id);
+		documentProcessor.enqueueDocument(document._id, orgId);
 		await document.populate('uploadedBy', 'name username avatar');
 		return toDocumentDto(document);
 	}

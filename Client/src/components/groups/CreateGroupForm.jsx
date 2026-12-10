@@ -1,8 +1,15 @@
-import { Lock, Globe, Plus } from 'lucide-react';
+import { Building2, Lock, Plus, Users } from 'lucide-react';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
 import groupsApi from '../../api/groups.api.js';
 import AIConfigStep from './AIConfigStep.jsx';
+
+const VISIBILITY_OPTIONS = [
+  { value: 'private', label: 'Private', description: 'Only people you add can join.', icon: Lock, iconClass: 'text-groupBlue' },
+  // Enabled once departments exist.
+  { value: 'department', label: 'Department', description: 'Members of one department can find and join.', icon: Users, iconClass: 'text-warning', disabled: true },
+  { value: 'org', label: 'Company-wide', description: 'Anyone in your company can find and join.', icon: Building2, iconClass: 'text-presenceGreen' },
+];
 
 function CreateGroupForm({ onGroupCreated, onCancel }) {
   const [groupName, setGroupName] = useState('');
@@ -97,60 +104,32 @@ function CreateGroupForm({ onGroupCreated, onCancel }) {
             Visibility
           </label>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label
-              className={`flex cursor-pointer items-start gap-3 rounded-sm border-2 p-3 transition-colors ${
-                visibility === 'private'
-                  ? 'border-groupBlue bg-[#0f131b]'
-                  : 'border-border bg-background'
-              }`}
-            >
-              <input
-                type="radio"
-                name="visibility"
-                value="private"
-                checked={visibility === 'private'}
-                onChange={() => setVisibility('private')}
-                className="mt-0.5 accent-groupBlue"
-                disabled={submitting}
-              />
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-1.5 font-bold uppercase text-xs text-primaryText">
-                  <Lock className="h-3.5 w-3.5 text-groupBlue" />
-                  <span>Private</span>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Visibility">
+            {VISIBILITY_OPTIONS.map(({ value, label, description, icon: Icon, iconClass, disabled }) => (
+              <label
+                key={value}
+                className={`flex items-start gap-3 rounded-sm border-2 p-3 transition-colors ${
+                  disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                } ${visibility === value ? 'border-groupBlue bg-[#0f131b]' : 'border-border bg-background'}`}
+              >
+                <input
+                  type="radio"
+                  name="visibility"
+                  value={value}
+                  checked={visibility === value}
+                  onChange={() => setVisibility(value)}
+                  className="mt-0.5 accent-groupBlue"
+                  disabled={submitting || disabled}
+                />
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 font-bold uppercase text-xs text-primaryText">
+                    <Icon className={`h-3.5 w-3.5 ${iconClass}`} aria-hidden="true" />
+                    <span>{label}</span>
+                  </div>
+                  <p className="text-[11px] leading-4 text-secondaryText">{description}</p>
                 </div>
-                <p className="text-[11px] leading-4 text-secondaryText">
-                  Only invited members can join.
-                </p>
-              </div>
-            </label>
-
-            <label
-              className={`flex cursor-pointer items-start gap-3 rounded-sm border-2 p-3 transition-colors ${
-                visibility === 'public'
-                  ? 'border-groupBlue bg-[#0f131b]'
-                  : 'border-border bg-background'
-              }`}
-            >
-              <input
-                type="radio"
-                name="visibility"
-                value="public"
-                checked={visibility === 'public'}
-                onChange={() => setVisibility('public')}
-                className="mt-0.5 accent-groupBlue"
-                disabled={submitting}
-              />
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-1.5 font-bold uppercase text-xs text-primaryText">
-                  <Globe className="h-3.5 w-3.5 text-presenceGreen" />
-                  <span>Public</span>
-                </div>
-                <p className="text-[11px] leading-4 text-secondaryText">
-                  Anyone can discover and join.
-                </p>
-              </div>
-            </label>
+              </label>
+            ))}
           </div>
         </div>
 

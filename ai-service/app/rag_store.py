@@ -85,6 +85,7 @@ def _extract_pages(raw_bytes: bytes, filename: str, mime_type: str) -> list[tupl
 async def ingest_document(
     *,
     document_id: str,
+    org_id: str,
     group_id: str,
     filename: str,
     mime_type: str = "",
@@ -105,6 +106,7 @@ async def ingest_document(
             if not chunk.strip():
                 continue
             meta = {
+                "orgId": str(org_id),
                 "groupId": str(group_id),
                 "documentId": str(document_id),
                 "sourceId": str(document_id),
@@ -124,6 +126,7 @@ async def ingest_document(
 
     vectors = embed_texts([chunk["content"] for chunk in chunks])
     vector_ids = upsert_document_chunks(
+        org_id=str(org_id),
         group_id=str(group_id),
         document_id=str(document_id),
         chunks=chunks,

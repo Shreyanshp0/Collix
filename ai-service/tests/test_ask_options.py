@@ -42,9 +42,22 @@ class AskOptionsTests(unittest.TestCase):
             resp = client.post(
                 "/ask",
                 headers={"X-AI-Service-Token": "t"},
-                json={"groupId": "g", "question": "q", "options": {"maxTokens": 100000}},
+                json={"orgId": "o", "groupId": "g", "question": "q", "options": {"maxTokens": 100000}},
             )
         self.assertEqual(resp.status_code, 422)
+
+    def test_requests_require_org_id(self):
+        for model, fields in (
+            (main.AskRequest, {"groupId": "g", "question": "q"}),
+            (main.IngestRequest, {"documentId": "d", "groupId": "g", "filename": "f"}),
+            (main.DeleteDocumentRequest, {"documentId": "d", "groupId": "g"}),
+        ):
+            with self.subTest(model=model.__name__):
+                with self.assertRaises(ValidationError):
+                    model(**fields)
+                with self.assertRaises(ValidationError):
+                    model(orgId="", **fields)
+                model(orgId="o", **fields)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ from app.config import settings
 
 VECTOR_DIMENSION = 384
 TENANT_FIELD = "groupId"
+# Company scope. Normal keyword index; groupId stays the is_tenant index.
+ORG_FIELD = "orgId"
 DOCUMENT_FIELD = "documentId"
 BATCH_SIZE = 64
 
@@ -117,17 +119,19 @@ def ensure_payload_indexes(client: QdrantClient | None = None) -> None:
                 f"Failed to create tenant payload index '{TENANT_FIELD}' on '{collection_name}': {exc}"
             ) from exc
 
-    if payload_schema.get(DOCUMENT_FIELD) is None:
+    for field_name in (DOCUMENT_FIELD, ORG_FIELD):
+        if payload_schema.get(field_name) is not None:
+            continue
         try:
             qdrant.create_payload_index(
                 collection_name=collection_name,
-                field_name=DOCUMENT_FIELD,
+                field_name=field_name,
                 field_schema=models.PayloadSchemaType.KEYWORD,
                 wait=True,
             )
         except Exception as exc:
             raise QdrantConfigurationError(
-                f"Failed to create payload index '{DOCUMENT_FIELD}' on '{collection_name}': {exc}"
+                f"Failed to create payload index '{field_name}' on '{collection_name}': {exc}"
             ) from exc
 
 
@@ -156,6 +160,7 @@ def validate_collection(client: QdrantClient | None = None) -> None:
     payload_schema = getattr(info, "payload_schema", None) or {}
     _validate_keyword_index(payload_schema, TENANT_FIELD, collection_name, require_tenant=True)
     _validate_keyword_index(payload_schema, DOCUMENT_FIELD, collection_name, require_tenant=False)
+    _validate_keyword_index(payload_schema, ORG_FIELD, collection_name, require_tenant=False)
 
 
 def initialize_qdrant(client: QdrantClient | None = None) -> None:
@@ -177,9 +182,9 @@ def check_qdrant_ready() -> bool:
         return False
 
 
-def point_id_for_chunk(group_id: str, document_id: str, chunk_index: int, content: str) -> str:
+def point_id_for_chunk(org_id: str, group_id: str, document_id: str, chunk_index: int, content: str) -> str:
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    identity = f"collix:{group_id}:{document_id}:{chunk_index}:{content_hash}"
+    identity = f"collix:{org_id}:{group_id}:{document_id}:{chunk_index}:{content_hash}"
     return str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
 
 
@@ -193,9 +198,13 @@ def _validate_vector(vector: list[float]) -> list[float]:
     return [float(value) for value in vector]
 
 
-def _tenant_document_filter(group_id: str, document_id: str | None = None) -> models.Filter:
+def _tenant_document_filter(org_id: str, group_id: str, document_id: str | None = None) -> models.Filter:
+    """Every Qdrant read, scroll and delete goes through here: always company AND group."""
+    if not org_id or not group_id:
+        raise ValueError("org_id and group_id are required for tenant-scoped Qdrant access")
     conditions = [
-        models.FieldCondition(key=TENANT_FIELD, match=models.MatchValue(value=str(group_id)))
+        models.FieldCondition(key=ORG_FIELD, match=models.MatchValue(value=str(org_id))),
+        models.FieldCondition(key=TENANT_FIELD, match=models.MatchValue(value=str(group_id))),
     ]
     if document_id is not None:
         conditions.append(
@@ -204,14 +213,14 @@ def _tenant_document_filter(group_id: str, document_id: str | None = None) -> mo
     return models.Filter(must=conditions)
 
 
-def _scroll_point_ids(client: QdrantClient, group_id: str, document_id: str) -> list[str | int]:
+def _scroll_point_ids(client: QdrantClient, org_id: str, group_id: str, document_id: str) -> list[str | int]:
     _, _, collection_name = _require_qdrant_settings()
     point_ids: list[str | int] = []
     offset = None
     while True:
         points, offset = client.scroll(
             collection_name=collection_name,
-            scroll_filter=_tenant_document_filter(group_id, document_id),
+            scroll_filter=_tenant_document_filter(org_id, group_id, document_id),
             limit=256,
             offset=offset,
             with_payload=False,
@@ -224,13 +233,14 @@ def _scroll_point_ids(client: QdrantClient, group_id: str, document_id: str) -> 
 
 def upsert_document_chunks(
     *,
+    org_id: str,
     group_id: str,
     document_id: str,
     chunks: list[dict[str, Any]],
     embeddings: list[list[float]],
 ) -> list[str]:
-    if not group_id or not document_id:
-        raise ValueError("group_id and document_id are required for vector insertion")
+    if not org_id or not group_id or not document_id:
+        raise ValueError("org_id, group_id and document_id are required for vector insertion")
     if len(chunks) != len(embeddings):
         raise ValueError("Chunk and embedding counts do not match")
 
@@ -241,10 +251,11 @@ def upsert_document_chunks(
     for chunk, vector in zip(chunks, embeddings):
         content = str(chunk["content"])
         index = int(chunk["chunkIndex"])
-        point_id = point_id_for_chunk(group_id, document_id, index, content)
+        point_id = point_id_for_chunk(org_id, group_id, document_id, index, content)
         point_ids.append(point_id)
         payload = {
             **chunk,
+            "orgId": str(org_id),
             "groupId": str(group_id),
             "documentId": str(document_id),
             "content": content,
@@ -256,7 +267,7 @@ def upsert_document_chunks(
     # Upload in bounded batches. Stable IDs make retries safe after a partial upload.
     try:
         client = get_qdrant_client()
-        old_ids = set(_scroll_point_ids(client, group_id, document_id))
+        old_ids = set(_scroll_point_ids(client, org_id, group_id, document_id))
         for start in range(0, len(points), BATCH_SIZE):
             client.upsert(
                 collection_name=collection_name,
@@ -275,18 +286,18 @@ def upsert_document_chunks(
     return point_ids
 
 
-def delete_document_vectors(*, group_id: str, document_id: str) -> int:
-    if not group_id or not document_id:
-        raise ValueError("group_id and document_id are required for vector deletion")
+def delete_document_vectors(*, org_id: str, group_id: str, document_id: str) -> int:
+    if not org_id or not group_id or not document_id:
+        raise ValueError("org_id, group_id and document_id are required for vector deletion")
     _, _, collection_name = _require_qdrant_settings()
     try:
         client = get_qdrant_client()
-        old_ids = _scroll_point_ids(client, group_id, document_id)
+        old_ids = _scroll_point_ids(client, org_id, group_id, document_id)
         if old_ids:
             client.delete(
                 collection_name=collection_name,
                 points_selector=models.FilterSelector(
-                    filter=_tenant_document_filter(group_id, document_id)
+                    filter=_tenant_document_filter(org_id, group_id, document_id)
                 ),
                 wait=True,
             )
@@ -296,17 +307,17 @@ def delete_document_vectors(*, group_id: str, document_id: str) -> int:
 
 
 def search_group_chunks(
-    *, group_id: str, query_vector: list[float], limit: int, score_threshold: float
+    *, org_id: str, group_id: str, query_vector: list[float], limit: int, score_threshold: float
 ) -> list[dict[str, Any]]:
-    if not group_id:
-        raise ValueError("group_id is required for tenant-scoped retrieval")
+    if not org_id or not group_id:
+        raise ValueError("org_id and group_id are required for tenant-scoped retrieval")
     _, _, collection_name = _require_qdrant_settings()
     try:
         client = get_qdrant_client()
         response = client.query_points(
             collection_name=collection_name,
             query=_validate_vector(query_vector),
-            query_filter=_tenant_document_filter(group_id),
+            query_filter=_tenant_document_filter(org_id, group_id),
             limit=limit,
             score_threshold=score_threshold,
             with_payload=True,

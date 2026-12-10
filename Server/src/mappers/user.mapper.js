@@ -23,14 +23,29 @@ export function toUserDto(user) {
 		username: user.username,
 		avatar: user.avatar || undefined,
 		bio: user.bio || undefined,
-		status: user.status || 'offline',
+		presence: user.presence || 'offline',
 		lastSeen: user.lastSeen || null,
 		isVerified: Boolean(user.isVerified),
+		...(user.loginId ? { loginId: user.loginId } : {}),
+	};
+}
+
+// The signed-in user's own account (auth endpoints only; never broadcast with messages).
+export function toAccountDto(user) {
+	const dto = toUserDto(user);
+	if (!dto) return null;
+	return {
+		...dto,
+		email: user.email || null,
+		orgRole: user.orgRole,
+		departmentIds: (user.departmentIds || []).map((id) => id.toString()),
+		accountStatus: user.accountStatus,
+		mustChangePassword: Boolean(user.mustChangePassword),
 	};
 }
 
 export function toRealtimeUserDto(user) {
 	const dto = toUserDto(user);
 	if (!dto) return null;
-	return { id: dto.id, name: dto.name, avatar: dto.avatar, status: dto.status };
+	return { id: dto.id, name: dto.name, avatar: dto.avatar, presence: dto.presence, ...(dto.loginId ? { loginId: dto.loginId } : {}) };
 }

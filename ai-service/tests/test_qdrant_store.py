@@ -22,6 +22,7 @@ def _make_collection_info(
                 params=SimpleNamespace(keyword_index_params=SimpleNamespace(is_tenant=True)),
             ),
             "documentId": SimpleNamespace(data_type="keyword", params=None),
+            "orgId": SimpleNamespace(data_type="keyword", params=None),
         }
     return SimpleNamespace(
         config=SimpleNamespace(
@@ -101,8 +102,7 @@ class QdrantStoreTests(unittest.TestCase):
         client = FakeClient()
         qdrant_store.initialize_qdrant(client)
 
-        self.assertEqual(len(client.created), 1)
-        self.assertEqual(client.created[0]["field_name"], "documentId")
+        self.assertEqual([item["field_name"] for item in client.created], ["documentId", "orgId"])
         self.assertEqual(client.created[0]["field_schema"], models.PayloadSchemaType.KEYWORD)
         self.assertTrue(client.created[0]["wait"])
 
@@ -184,7 +184,7 @@ class QdrantStoreTests(unittest.TestCase):
 
         with patch.object(qdrant_store, "get_qdrant_client", return_value=FakeClient()):
             with self.assertRaises(qdrant_store.QdrantConfigurationError):
-                qdrant_store.delete_document_vectors(group_id="group-a", document_id="doc-a")
+                qdrant_store.delete_document_vectors(org_id="org-a", group_id="group-a", document_id="doc-a")
 
     def test_retrieval_always_filters_by_requested_group(self):
         expected_payload = {"groupId": "group-a", "content": "Only A"}
@@ -192,27 +192,27 @@ class QdrantStoreTests(unittest.TestCase):
         class FakeClient:
             def query_points(self, **kwargs):
                 self.kwargs = kwargs
-                tenant = kwargs["query_filter"].must[0].match.value
+                tenant = kwargs["query_filter"].must[1].match.value
                 points = [SimpleNamespace(payload=expected_payload, score=0.91)] if tenant == "group-a" else []
                 return SimpleNamespace(points=points)
 
         client = FakeClient()
         with patch.object(qdrant_store, "get_qdrant_client", return_value=client):
             results = qdrant_store.search_group_chunks(
-                group_id="group-a",
+                org_id="org-a", group_id="group-a",
                 query_vector=[0.0] * 384,
                 limit=10,
                 score_threshold=0.5,
             )
 
         self.assertEqual([item["payload"]["groupId"] for item in results], ["group-a"])
-        self.assertEqual(client.kwargs["query_filter"].must[0].key, "groupId")
-        self.assertEqual(client.kwargs["query_filter"].must[0].match.value, "group-a")
+        conditions = [(item.key, item.match.value) for item in client.kwargs["query_filter"].must]
+        self.assertEqual(conditions, [("orgId", "org-a"), ("groupId", "group-a")])
 
     def test_search_rejects_missing_tenant(self):
-        with self.assertRaisesRegex(ValueError, "group_id is required"):
+        with self.assertRaisesRegex(ValueError, "org_id and group_id are required"):
             qdrant_store.search_group_chunks(
-                group_id="",
+                org_id="org-a", group_id="",
                 query_vector=[0.0] * 384,
                 limit=5,
                 score_threshold=0.5,
@@ -225,7 +225,7 @@ class QdrantStoreTests(unittest.TestCase):
 
         with patch.object(qdrant_store, "get_qdrant_client", return_value=FakeClient()):
             results = qdrant_store.search_group_chunks(
-                group_id="group-empty",
+                org_id="org-a", group_id="group-empty",
                 query_vector=[0.0] * 384,
                 limit=5,
                 score_threshold=0.5,
@@ -245,11 +245,13 @@ class QdrantStoreTests(unittest.TestCase):
             qdrant_store.validate_collection(BrokenClient())
 
     def test_deterministic_point_ids_change_when_chunk_content_changes(self):
-        first = qdrant_store.point_id_for_chunk("g", "d", 0, "first")
-        retry = qdrant_store.point_id_for_chunk("g", "d", 0, "first")
-        changed = qdrant_store.point_id_for_chunk("g", "d", 0, "changed")
+        first = qdrant_store.point_id_for_chunk("o", "g", "d", 0, "first")
+        retry = qdrant_store.point_id_for_chunk("o", "g", "d", 0, "first")
+        changed = qdrant_store.point_id_for_chunk("o", "g", "d", 0, "changed")
+        other_org = qdrant_store.point_id_for_chunk("o2", "g", "d", 0, "first")
         self.assertEqual(first, retry)
         self.assertNotEqual(first, changed)
+        self.assertNotEqual(first, other_org)
 
     def test_successful_document_ingestion_upserts_payload(self):
         class FakeClient:
@@ -274,13 +276,14 @@ class QdrantStoreTests(unittest.TestCase):
         }
         with patch.object(qdrant_store, "get_qdrant_client", return_value=client):
             point_ids = qdrant_store.upsert_document_chunks(
-                group_id="group-a",
+                org_id="org-a", group_id="group-a",
                 document_id="doc-a",
                 chunks=[chunk],
                 embeddings=[[0.1] * 384],
             )
 
         self.assertEqual(len(point_ids), 1)
+        self.assertEqual(client.uploaded[0].payload["orgId"], "org-a")
         self.assertEqual(client.uploaded[0].payload["groupId"], "group-a")
         self.assertEqual(client.uploaded[0].payload["documentId"], "doc-a")
 
@@ -298,12 +301,12 @@ class QdrantStoreTests(unittest.TestCase):
 
         client = FakeClient()
         with patch.object(qdrant_store, "get_qdrant_client", return_value=client):
-            deleted = qdrant_store.delete_document_vectors(group_id="group-a", document_id="doc-a")
+            deleted = qdrant_store.delete_document_vectors(org_id="org-a", group_id="group-a", document_id="doc-a")
 
         self.assertEqual(deleted, 1)
         scroll_conditions = client.scroll_args["scroll_filter"].must
         delete_conditions = client.delete_args["points_selector"].filter.must
-        expected = [("groupId", "group-a"), ("documentId", "doc-a")]
+        expected = [("orgId", "org-a"), ("groupId", "group-a"), ("documentId", "doc-a")]
         self.assertEqual([(item.key, item.match.value) for item in scroll_conditions], expected)
         self.assertEqual([(item.key, item.match.value) for item in delete_conditions], expected)
 
@@ -331,7 +334,7 @@ class QdrantStoreTests(unittest.TestCase):
         }
         with patch.object(qdrant_store, "get_qdrant_client", return_value=client):
             point_ids = qdrant_store.upsert_document_chunks(
-                group_id="group-a",
+                org_id="org-a", group_id="group-a",
                 document_id="doc-a",
                 chunks=[chunk],
                 embeddings=[[0.0] * 384],
@@ -367,7 +370,7 @@ class QdrantStoreTests(unittest.TestCase):
         with patch.object(qdrant_store, "get_qdrant_client", return_value=client):
             with self.assertRaises(qdrant_store.QdrantUnavailableError):
                 qdrant_store.upsert_document_chunks(
-                    group_id="group-a",
+                    org_id="org-a", group_id="group-a",
                     document_id="doc-a",
                     chunks=[chunk],
                     embeddings=[[0.0] * 384],

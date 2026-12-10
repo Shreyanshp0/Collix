@@ -101,8 +101,47 @@ cd Client
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser. Sign up for an account, then
-create or join a group to use chat and the group AI assistant.
+Open `http://localhost:5173` in your browser and choose **Create your company**.
+That creates the company workspace and your owner account in one step.
+
+## Company accounts
+
+Collix is company-only. There is no public registration.
+
+1. A visitor creates a company on `/signup`. This sets the company name, the
+   workspace URL (for example `acme`) and the owner account.
+2. Owners and admins create employee accounts in the Admin console. Each
+   account has a login ID and a temporary password.
+3. Employees sign in on `/login` with **workspace + login ID + password**. They
+   must change the temporary password the first time they sign in.
+4. Groups are private (invite only), department, or company-wide.
+
+Companies are fully isolated. Users, groups, messages, documents,
+notifications, AI prompts and vectors are scoped by company. A link to another
+company's resource returns 404.
+
+## Upgrading an existing database to companies
+
+A database from before company accounts must be migrated once. Stop the
+backend, then run the steps in this order:
+
+```bash
+# 1. Mongo: move every user, group, message, document, notification and prompt
+#    into one company (LEGACY_ORG_NAME / LEGACY_ORG_SLUG / LEGACY_OWNER_EMAIL in
+#    Server/.env). Preview first with --dry-run; the real run is idempotent.
+cd Server
+node scripts/migrate-to-orgs.js --dry-run
+node scripts/migrate-to-orgs.js            # writes ./org-backfill-map.json
+
+# 2. Qdrant: stamp orgId onto existing vectors and create the orgId index.
+cd ../ai-service
+.venv/bin/python -m scripts.backfill_org_id ../Server/org-backfill-map.json --dry-run
+.venv/bin/python -m scripts.backfill_org_id ../Server/org-backfill-map.json
+```
+
+Existing users get a login ID equal to their lowercased username. The script
+prints any login IDs it had to change. Everyone must **sign in again** after
+the deploy, because old tokens are no longer accepted.
 
 ## URLs used by the app
 
@@ -120,7 +159,11 @@ service:
 MONGODB_URI=<your MongoDB Cloud connection string>
 CLIENT_URL=http://localhost:5173
 AI_SERVICE_URL=http://localhost:8000
+JWT_EXPIRES_IN=12h
 ```
+
+`ai-service/.env` can restrict which models the backend may request with
+`ALLOWED_MODELS` (comma-separated; empty means only `GROQ_MODEL`).
 
 The AI service listens on port `8000`; its endpoints include `/health`,
 `/ready`, `/ask`, `/ingest`, `/delete-document`, and `/workspace-prompt`.

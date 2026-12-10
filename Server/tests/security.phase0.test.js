@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import Group from '../src/models/Group.js';
 import GroupMember from '../src/models/GroupMember.js';
 import Message from '../src/models/Message.js';
+import User from '../src/models/User.js';
 import { AI_CONFIG } from '../src/config/ai.config.js';
 import { createMessageService } from '../src/services/message.services.js';
 import { createGroupService } from '../src/services/group.service.js';
@@ -15,8 +16,11 @@ import { validateAiAskBody } from '../src/validators/ai.validator.js';
 import { SOCKET_EVENTS } from '../src/utils/socket.utils.js';
 
 const silentLogger = { info() {}, warn() {}, error() {}, debug() {} };
+const orgId = new mongoose.Types.ObjectId().toString();
 const groupId = new mongoose.Types.ObjectId().toString();
 const userId = new mongoose.Types.ObjectId().toString();
+
+const stubGroup = () => stub(Group, 'findOne', async (filter) => (String(filter.orgId) === orgId ? { _id: groupId, orgId, archived: false } : null));
 
 function stub(target, key, value) {
 	const original = target[key];
@@ -27,26 +31,28 @@ function stub(target, key, value) {
 // 0.1 Fake AI messages
 test('non-member posting type "ai" is rejected with 403 before any validation', async () => {
 	const restore = stub(GroupMember, 'exists', async () => null);
+	const restoreGroup = stubGroup();
 	try {
 		const service = createMessageService({ logger: silentLogger });
 		await assert.rejects(
-			service.createUserMessage({ groupId, senderId: userId, message: 'fake', type: 'ai' }),
+			service.createUserMessage({ orgId, groupId, senderId: userId, message: 'fake', type: 'ai' }),
 			(error) => error.statusCode === 403,
 		);
-	} finally { restore(); }
+	} finally { restore(); restoreGroup(); }
 });
 
 test('member posting type "ai" or "system" gets 400', async () => {
 	const restore = stub(GroupMember, 'exists', async () => ({ _id: 'm' }));
+	const restoreGroup = stubGroup();
 	try {
 		const service = createMessageService({ logger: silentLogger });
 		for (const type of ['ai', 'system']) {
 			await assert.rejects(
-				service.createUserMessage({ groupId, senderId: userId, message: 'fake', type }),
+				service.createUserMessage({ orgId, groupId, senderId: userId, message: 'fake', type }),
 				(error) => error.statusCode === 400,
 			);
 		}
-	} finally { restore(); }
+	} finally { restore(); restoreGroup(); }
 });
 
 test('REST body validator strips aiMetadata and does not reject type (membership decides first)', () => {
@@ -56,7 +62,7 @@ test('REST body validator strips aiMetadata and does not reject type (membership
 });
 
 test('Message schema is strict at top level but keeps free-form aiMetadata', () => {
-	const doc = new Message({ group: groupId, message: 'a', type: 'ai', injected: true, aiMetadata: { displayName: 'X' } });
+	const doc = new Message({ orgId, group: groupId, message: 'a', type: 'ai', injected: true, aiMetadata: { displayName: 'X' } });
 	assert.equal(doc.get('injected'), undefined);
 	assert.equal(doc.aiMetadata.get('displayName'), 'X');
 });
@@ -66,7 +72,7 @@ test('socket MESSAGE_SEND never forwards aiMetadata', async () => {
 	let received;
 	registerChatSocketHandlers({
 		io: { to: () => ({ emit() {} }) },
-		socket: { id: 's', user: { _id: userId }, on: (event, fn) => { handlers[event] = fn; }, emit() {} },
+		socket: { id: 's', user: { _id: userId, orgId }, on: (event, fn) => { handlers[event] = fn; }, emit() {} },
 		groupService: { verifyMemberAccess: async () => ({ role: 'member' }) },
 		messageService: { createUserMessage: async (args) => { received = args; return { _id: 'm1', type: 'text', message: 'x' }; } },
 		presenceService: {},
@@ -81,24 +87,23 @@ test('socket MESSAGE_SEND never forwards aiMetadata', async () => {
 test('addMember rejects owner role (400) at validator and service', async () => {
 	assert.throws(() => validateAddMemberInput({ userId, role: 'owner' }), (error) => error.statusCode === 400);
 	const service = createGroupService({ logger: silentLogger });
-	await assert.rejects(service.addMember({ groupId, actorId: userId, userId, role: 'owner' }), (error) => error.statusCode === 400);
+	await assert.rejects(service.addMember({ orgId, groupId, actorId: userId, userId, role: 'owner' }), (error) => error.statusCode === 400);
 });
 
 test('only a group owner may assign admin', async () => {
 	let actorRole = 'admin';
 	const restoreFind = stub(GroupMember, 'findOne', async (filter) => (String(filter.user) === userId ? { role: actorRole } : null));
 	const restoreCreate = stub(GroupMember, 'create', async (doc) => doc);
+	const restoreGroup = stubGroup();
+	const restoreUser = stub(User, 'findOne', async (filter) => (String(filter.orgId) === orgId ? { _id: filter._id, name: 'T' } : null));
 	try {
 		const service = createGroupService({ logger: silentLogger });
 		const target = new mongoose.Types.ObjectId().toString();
-		await assert.rejects(service.addMember({ groupId, actorId: userId, userId: target, role: 'admin' }), (error) => error.statusCode === 403);
+		await assert.rejects(service.addMember({ orgId, groupId, actorId: userId, userId: target, role: 'admin' }), (error) => error.statusCode === 403);
 		actorRole = 'owner';
-		const restoreUser = stub((await import('../src/models/User.js')).default, 'findById', () => ({ select: () => ({ lean: async () => ({ name: 'T' }) }) }));
-		try {
-			const membership = await service.addMember({ groupId, actorId: userId, userId: target, role: 'admin' });
-			assert.equal(membership.role, 'admin');
-		} finally { restoreUser(); }
-	} finally { restoreFind(); restoreCreate(); }
+		const membership = await service.addMember({ orgId, groupId, actorId: userId, userId: target, role: 'admin' });
+		assert.equal(membership.role, 'admin');
+	} finally { restoreFind(); restoreCreate(); restoreGroup(); restoreUser(); }
 });
 
 // 0.4 Browser-controlled AI settings
@@ -114,7 +119,7 @@ test('socket AI_ASK forwards no client options to the orchestrator', async () =>
 	let askArgs;
 	registerChatSocketHandlers({
 		io: { to: () => ({ emit() {} }) },
-		socket: { id: 's', user: { _id: userId }, on: (event, fn) => { handlers[event] = fn; }, emit() {} },
+		socket: { id: 's', user: { _id: userId, orgId }, on: (event, fn) => { handlers[event] = fn; }, emit() {} },
 		groupService: { verifyMemberAccess: async () => ({ role: 'member' }) },
 		messageService: {},
 		presenceService: {},
@@ -129,7 +134,7 @@ test('socket AI_ASK forwards no client options to the orchestrator', async () =>
 test('client options.model never reaches the AI service request', async () => {
 	let sentBody;
 	let recentLimit;
-	const restoreGroup = stub(Group, 'findById', () => ({ select: () => ({ populate: () => ({ lean: async () => ({ name: 'G', aiConfiguration: {} }) }) }) }));
+	const restoreGroup = stub(Group, 'findOne', () => ({ select: () => ({ populate: () => ({ lean: async () => ({ orgId, name: 'G', aiConfiguration: {} }) }) }) }));
 	const restoreFetch = stub(globalThis, 'fetch', async (_url, init) => {
 		sentBody = JSON.parse(init.body);
 		return { ok: true, json: async () => ({ answer: 'ok' }) };
@@ -147,7 +152,7 @@ test('client options.model never reaches the AI service request', async () => {
 			logger: silentLogger,
 		});
 		const result = await orchestrator.ask({
-			groupId, question: 'q', userId,
+			orgId, groupId, question: 'q', userId,
 			options: { model: 'evil', temperature: 5, assistantName: 'Evil', recentMessagesLimit: 9999 },
 		});
 		assert.equal(sentBody.options.model, AI_CONFIG.model);

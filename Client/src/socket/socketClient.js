@@ -1,4 +1,5 @@
 import { io } from 'socket.io-client';
+import { UNAUTHORIZED_EVENT } from '../api/axiosClient.js';
 
 let socket = null;
 let currentToken = null;
@@ -34,6 +35,7 @@ export function connectSocket(token) {
 
   socket.on('connect_error', (error) => {
     console.error('Socket authentication handshake error:', error.message || error);
+    if (error?.message === 'Unauthorized') window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   });
 
   return socket;

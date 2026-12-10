@@ -6,14 +6,14 @@ import CurrentGroupDropdown from './CurrentGroupDropdown.jsx';
 import NotificationBell from '../notifications/NotificationBell.jsx';
 
 function Navbar() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, organization } = useAuth();
 
   return (
     <header className="border-b-2 border-border bg-[#07090d]">
       <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-6 px-3 py-1 sm:px-4 lg:px-6">
         {/* Left: Brand */}
         <div className="flex items-center gap-3">
-          <Link to={isAuthenticated ? '/groups' : '/login'} className="flex items-center gap-3">
+          <Link to={isAuthenticated ? '/groups' : '/'} className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-md border-2 border-border bg-aiPurple text-xl font-black uppercase text-background shadow-ai">
               C
             </div>
@@ -22,7 +22,7 @@ function Navbar() {
                 Collix <span className="text-aiPurple">AI</span>
               </p>
               <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-secondaryText">
-                Group-grounded collaboration
+                {organization?.name || 'Group-grounded collaboration'}
               </p>
             </div>
           </Link>

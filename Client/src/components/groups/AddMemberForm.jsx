@@ -130,7 +130,7 @@ function AddMemberForm({ groupId, onMemberAdded }) {
                     <p className="text-sm font-black uppercase text-primaryText">
                       {selectedUser.name || selectedUser.username}
                     </p>
-                    <p className="text-xs text-secondaryText">@{selectedUser.username}</p>
+                    <p className="text-xs text-secondaryText">@{selectedUser.loginId || selectedUser.username}</p>
                   </div>
                 </div>
                 <button
@@ -148,7 +148,7 @@ function AddMemberForm({ groupId, onMemberAdded }) {
                 <input
                   type="text"
                   className="brutal-input w-full pl-10"
-                  placeholder="Search by name or @username..."
+                  placeholder="Search by name or login ID..."
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   disabled={submitting}
@@ -185,7 +185,7 @@ function AddMemberForm({ groupId, onMemberAdded }) {
                               <p className="text-xs font-black uppercase text-primaryText truncate">
                                 {userItem.name || userItem.username}
                               </p>
-                              <p className="text-[10px] text-secondaryText truncate">@{userItem.username}</p>
+                              <p className="text-[10px] text-secondaryText truncate">@{userItem.loginId || userItem.username}</p>
                             </div>
                           </div>
                           <Check className="h-4 w-4 text-groupBlue opacity-0 hover:opacity-100" />

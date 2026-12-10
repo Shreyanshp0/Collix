@@ -91,7 +91,7 @@ function GroupsPage() {
               <p className="mt-2 max-w-md text-sm text-secondaryText">
                 {search
                   ? 'Try searching with a different keyword.'
-                  : 'Create a new group workspace or browse existing public groups to collaborate.'}
+                  : 'Create a new group workspace or discover groups in your company.'}
               </p>
               <div className="mt-6 flex gap-4">
                 <button type="button" className="brutal-button" onClick={() => setCreateOpen(true)}>
@@ -111,7 +111,7 @@ function GroupsPage() {
           + Create Group
         </button>
         <button type="button" className="text-sm text-secondaryText hover:text-primaryText" onClick={() => setBrowseOpen(true)}>
-          Browse Public Groups
+          Discover Groups
         </button>
       </footer>
 

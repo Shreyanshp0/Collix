@@ -1,13 +1,19 @@
+import mongoose from 'mongoose';
 import { GROUP_ROLES, GROUP_ROLE_VALUES } from '../constants/roles.js';
+
+export const GROUP_VISIBILITY_VALUES = Object.freeze(['private', 'department', 'org']);
 import { ValidationError } from '../utils/AppError.js';
 import { validateSocketObjectId } from './socket.validator.js';
 
-export function validateNewGroup({ name, visibility }) {
+export function validateNewGroup({ name, visibility, departmentId } = {}) {
 	if (typeof name !== 'string' || !name.trim() || name.trim().length > 120) {
 		throw new ValidationError('Group name must contain between 1 and 120 characters');
 	}
-	if (visibility !== undefined && !['public', 'private'].includes(visibility)) {
-		throw new ValidationError('Group visibility must be public or private');
+	if (visibility !== undefined && !GROUP_VISIBILITY_VALUES.includes(visibility)) {
+		throw new ValidationError('Group visibility must be private, department or org');
+	}
+	if (departmentId !== undefined && departmentId !== null && !mongoose.isValidObjectId(departmentId)) {
+		throw new ValidationError('Invalid department ID');
 	}
 }
 

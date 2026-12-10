@@ -56,7 +56,7 @@ export function createAiOrchestrator({
 } = {}) {
 	assertLogger(logger);
 
-	async function ask({ groupId, question, userId, stream = false, requestId, onEvent } = {}) {
+	async function ask({ orgId, groupId, question, userId, stream = false, requestId, onEvent } = {}) {
 		const startTime = Date.now();
 
 		function emitEvent(event, data) {
@@ -74,11 +74,12 @@ export function createAiOrchestrator({
 			throw new ValidationError('Question content is required');
 		}
 		if (!userId) throw new ValidationError('Authenticated user ID is required');
+		if (!orgId) throw new ValidationError('Company context is required');
 
-		await messages.requireMembership(groupId, userId);
+		await messages.requireMembership(orgId, groupId, userId);
 
-		const group = await Group.findById(groupId)
-			.select('name aiConfiguration promptTemplate')
+		const group = await Group.findOne({ _id: groupId, orgId })
+			.select('orgId name aiConfiguration promptTemplate')
 			.populate('promptTemplate')
 			.lean();
 		const groupName = group?.name || '';
@@ -128,9 +129,10 @@ export function createAiOrchestrator({
 
 		try {
 			const recentLimit = Math.min(AI_CONFIG.retrieval.recentMessagesLimit, 50);
-			const recentMessages = await messages.getRecentConversation({ groupId, limit: recentLimit });
+			const recentMessages = await messages.getRecentConversation({ orgId, groupId, limit: recentLimit });
 
 			const payload = {
+				orgId: group.orgId.toString(),
 				groupId: groupId.toString(),
 				question: question.trim(),
 				groupName,
@@ -196,6 +198,7 @@ export function createAiOrchestrator({
 			};
 
 			const savedMessage = await messages.createSystemMessage({
+				orgId,
 				groupId,
 				message: answerText,
 				type: 'ai',
@@ -209,15 +212,16 @@ export function createAiOrchestrator({
 					name: 'Collix AI',
 					username: 'collix_ai',
 					type: 'ai',
-					status: 'online',
+					presence: 'online',
 				},
 			});
 
 			const io = getIO();
-			if (io) io.to(groupId).emit('new-message', messageDto);
+			if (io) io.to(`group:${groupId}`).emit('new-message', messageDto);
 
 			eventBus.publish('AI_RESPONSE_READY', {
-				groupId,
+				orgId: orgId.toString(),
+				groupId: groupId.toString(),
 				askedBy: userId,
 				messageId: savedMessage._id.toString(),
 			});

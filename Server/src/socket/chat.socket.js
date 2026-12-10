@@ -18,6 +18,9 @@ export function registerChatSocketHandlers({
 }) {
 	assertLogger(logger);
 	const userId = socket.user._id;
+	// Company always comes from the authenticated socket, never from the payload.
+	const orgId = socket.user.orgId;
+	const groupRoom = (groupId) => `group:${groupId}`;
 	const register = (event, handler) => registerSocketHandler(socket, event, handler, {
 		logger,
 		beforeHandle: rateLimitGuard
@@ -27,50 +30,43 @@ export function registerChatSocketHandlers({
 
 	register(SOCKET_EVENTS.GROUP_JOIN, async ({ groupId }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
-		const membership = await groupService.verifyMemberAccess({ groupId: roomId, userId });
-		await socket.join(roomId);
-		io.to(roomId).emit(SOCKET_EVENTS.PRESENCE_UPDATE, {
-			user: toRealtimeUserDto(socket.user),
-			status: 'online',
-		});
+		const membership = await groupService.verifyMemberAccess({ orgId, groupId: roomId, userId });
+		await socket.join(groupRoom(roomId));
 		return { groupId: roomId, role: membership.role };
 	});
 
 	register(SOCKET_EVENTS.GROUP_LEAVE, async ({ groupId }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
-		await socket.leave(roomId);
-		socket.to(roomId).emit(SOCKET_EVENTS.PRESENCE_UPDATE, {
-			user: toRealtimeUserDto(socket.user),
-			status: 'offline',
-		});
+		await socket.leave(groupRoom(roomId));
 		return { groupId: roomId };
 	});
 
 	register(SOCKET_EVENTS.MESSAGE_SEND, async ({ groupId, message, type, attachments, replyTo, mentions }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
-		const savedMessage = await messageService.createUserMessage({ groupId: roomId, senderId: userId, message, type, attachments, replyTo, mentions });
+		const savedMessage = await messageService.createUserMessage({ orgId, groupId: roomId, senderId: userId, message, type, attachments, replyTo, mentions });
 		const payload = toMessageDto(savedMessage, { author: socket.user });
-		io.to(roomId).emit(SOCKET_EVENTS.MESSAGE_NEW, payload);
+		io.to(groupRoom(roomId)).emit(SOCKET_EVENTS.MESSAGE_NEW, payload);
 		return { message: payload };
 	});
 
 	register(SOCKET_EVENTS.MESSAGE_READ, async ({ groupId, messageId }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
 		const normalizedMessageId = validateSocketObjectId(messageId, 'Message ID');
-		await groupService.verifyMemberAccess({ groupId: roomId, userId });
-		const message = await messageService.markMessageRead({ groupId: roomId, messageId: normalizedMessageId, userId });
+		const message = await messageService.markMessageRead({ orgId, groupId: roomId, messageId: normalizedMessageId, userId });
 		const payload = { messageId: message._id.toString(), readBy: [toRealtimeUserDto(socket.user)] };
-		io.to(roomId).emit(SOCKET_EVENTS.MESSAGE_READ, payload);
+		io.to(groupRoom(roomId)).emit(SOCKET_EVENTS.MESSAGE_READ, payload);
 		return payload;
 	});
 
 	register(SOCKET_EVENTS.AI_ASK, async ({ groupId, question, stream = true, requestId }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
 		validateAiClientOptions({ stream, requestId });
-		await groupService.verifyMemberAccess({ groupId: roomId, userId });
+		await groupService.verifyMemberAccess({ orgId, groupId: roomId, userId });
+		const room = groupRoom(roomId);
 
 		void Promise.resolve(
 			aiOrchestratorService.ask({
+				orgId,
 				groupId: roomId,
 				question,
 				userId,
@@ -78,16 +74,16 @@ export function registerChatSocketHandlers({
 				requestId,
 				onEvent: ({ event, data }) => {
 					if (event === SOCKET_EVENTS.AI_THINKING || event === 'ai:thinking') {
-						io.to(roomId).emit(SOCKET_EVENTS.AI_THINKING, data);
+						io.to(room).emit(SOCKET_EVENTS.AI_THINKING, data);
 					} else if (event === SOCKET_EVENTS.AI_DELTA || event === 'ai:delta') {
-						io.to(roomId).emit(SOCKET_EVENTS.AI_DELTA, data);
+						io.to(room).emit(SOCKET_EVENTS.AI_DELTA, data);
 					} else if (event === SOCKET_EVENTS.AI_COMPLETE || event === 'ai:complete') {
-						io.to(roomId).emit(SOCKET_EVENTS.AI_COMPLETE, data);
+						io.to(room).emit(SOCKET_EVENTS.AI_COMPLETE, data);
 						if (data?.message) {
-							io.to(roomId).emit(SOCKET_EVENTS.MESSAGE_NEW, data.message);
+							io.to(room).emit(SOCKET_EVENTS.MESSAGE_NEW, data.message);
 						}
 					} else if (event === SOCKET_EVENTS.AI_ERROR || event === 'ai:error') {
-						io.to(roomId).emit(SOCKET_EVENTS.AI_ERROR, data);
+						io.to(room).emit(SOCKET_EVENTS.AI_ERROR, data);
 					}
 				},
 			})
@@ -101,14 +97,14 @@ export function registerChatSocketHandlers({
 	for (const [event, isTyping] of [[SOCKET_EVENTS.TYPING_START, true], [SOCKET_EVENTS.TYPING_STOP, false]]) {
 		register(event, async ({ groupId }) => {
 			const roomId = validateSocketObjectId(groupId, 'Group ID');
-			await groupService.verifyMemberAccess({ groupId: roomId, userId });
+			await groupService.verifyMemberAccess({ orgId, groupId: roomId, userId });
 			const payload = { groupId: roomId, users: isTyping ? [toRealtimeUserDto(socket.user)] : [] };
-			socket.to(roomId).emit(SOCKET_EVENTS.TYPING, payload);
+			socket.to(groupRoom(roomId)).emit(SOCKET_EVENTS.TYPING, payload);
 			return payload;
 		});
 	}
 
 	register(SOCKET_EVENTS.PRESENCE_UPDATE, async () => {
-		return presenceService.getPresence({ userId });
+		return presenceService.getPresence({ orgId, userId });
 	});
 }

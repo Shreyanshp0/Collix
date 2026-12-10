@@ -31,7 +31,7 @@ export default function GroupDetailsPanel({
   const description = group?.description || 'No description provided.';
   const memberCount = (members && members.length) || group?.memberCount || 0;
   const docCount = documents.length;
-  const visibility = group?.visibility === 'public' ? 'PUBLIC' : 'PRIVATE';
+  const visibility = { org: 'COMPANY-WIDE', department: 'DEPARTMENT' }[group?.visibility] || 'PRIVATE';
   const aiDomain = group?.aiConfiguration?.workspaceDomain || 'general';
   const aiPersona = group?.aiConfiguration?.persona || 'mentor';
 

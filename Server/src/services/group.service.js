@@ -1,50 +1,92 @@
+import mongoose from 'mongoose';
 import Document from '../models/Document.js';
 import Group from '../models/Group.js';
 import GroupMember from '../models/GroupMember.js';
 import presenceService from './presence.services.js';
 import workspacePromptService from './rag/workspacePrompt.service.js';
-import { GROUP_PERMISSIONS } from '../constants/permissions.js';
-import { GROUP_ROLES } from '../constants/roles.js';
-import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/AppError.js';
+import { GROUP_PERMISSIONS, hasOrgPermission } from '../constants/permissions.js';
+import { GROUP_ROLES, isOrgAdmin } from '../constants/roles.js';
+import { AuthorizationError, ConflictError, ValidationError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { validateGroupRole, validateNewGroup } from '../validators/group.validator.js';
 import eventBus from './eventBus.service.js';
 import User from '../models/User.js';
+import { requireOrgGroup, requireOrgUser } from './orgScope.service.js';
+
+function idString(value) {
+	return value?.toString();
+}
+
+// Groups a user may find and join without an invitation.
+export function discoverableGroupFilter(user) {
+	return {
+		$or: [
+			{ visibility: 'org' },
+			{ visibility: 'department', departmentId: { $in: user.departmentIds || [] } },
+		],
+	};
+}
+
+function isDiscoverableBy(group, user) {
+	if (group.visibility === 'org') return true;
+	if (group.visibility !== 'department' || !group.departmentId) return false;
+	return (user.departmentIds || []).some((id) => idString(id) === idString(group.departmentId));
+}
 
 export function createGroupService({ logger = defaultLogger } = {}) {
 	assertLogger(logger);
 
-	async function requireActiveGroup(groupId) {
-		const group = await Group.findOne({ _id: groupId, archived: false });
-		if (!group) throw new NotFoundError('Group');
-		return group;
+	async function userName(orgId, userId) {
+		return (await User.findOne({ _id: userId, orgId }).select('name username').lean())?.name;
 	}
 
-	async function requireActiveMembership(groupId, userId) {
-		const membership = await GroupMember.findOne({ group: groupId, user: userId, banned: false });
+	async function requireActiveMembership(orgId, groupId, userId) {
+		const membership = await GroupMember.findOne({ orgId, group: groupId, user: userId, banned: false });
 		if (!membership) throw new AuthorizationError('You are not an active member of this group');
 		return membership;
 	}
 
-	async function verifyMemberAccess({ groupId, userId }) {
-		return requireActiveMembership(groupId, userId);
+	async function verifyMemberAccess({ orgId, groupId, userId }) {
+		await requireOrgGroup(orgId, groupId);
+		return requireActiveMembership(orgId, groupId, userId);
 	}
 
-	async function requirePermission(groupId, userId, permission) {
-		const membership = await requireActiveMembership(groupId, userId);
+	async function requirePermission(orgId, groupId, userId, permission) {
+		const membership = await verifyMemberAccess({ orgId, groupId, userId });
 		if (!GROUP_PERMISSIONS[permission]?.includes(membership.role)) {
 			throw new AuthorizationError('You do not have permission to perform this action');
 		}
 		return membership;
 	}
 
-	async function createGroup({ ownerId, name, description = '', image, visibility = 'private', aiConfiguration }) {
-		validateNewGroup({ name, visibility });
+	// shortcut: two countDocuments per group (fine for <=100 groups/page); switch to one $group aggregate if lists grow
+	async function withCounts(orgId, groups) {
+		return Promise.all(groups.map(async (group) => {
+			const [memberCount, documentCount] = await Promise.all([
+				GroupMember.countDocuments({ orgId, group: group._id, banned: false }),
+				Document.countDocuments({ orgId, group: group._id }),
+			]);
+			return { group, memberCount, documentCount };
+		}));
+	}
+
+	async function createGroup({ orgId, actor, organization, name, description = '', image, visibility = 'private', departmentId = null, aiConfiguration }) {
+		validateNewGroup({ name, visibility, departmentId });
+		if (!hasOrgPermission({ orgRole: actor.orgRole, organization }, 'CREATE_GROUP')) {
+			throw new AuthorizationError('Your company does not allow you to create groups');
+		}
+		if (visibility === 'department') {
+			if (!departmentId) throw new ValidationError('A department is required for department visibility');
+			const ownDepartment = (actor.departmentIds || []).some((id) => idString(id) === idString(departmentId));
+			if (!ownDepartment && !isOrgAdmin(actor.orgRole)) {
+				throw new AuthorizationError('You can only create groups for your own departments');
+			}
+		}
 
 		let promptTemplateId = null;
 		if (aiConfiguration) {
 			try {
-				const template = await workspacePromptService.getOrCreateWorkspacePrompt(aiConfiguration, logger);
+				const template = await workspacePromptService.getOrCreateWorkspacePrompt(orgId, aiConfiguration, logger);
 				promptTemplateId = template?._id || null;
 			} catch (err) {
 				logger.error('Failed to resolve PromptTemplate during group creation:', err);
@@ -52,22 +94,24 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 		}
 
 		const group = await Group.create({
+			orgId,
 			name: name.trim(),
 			description: description.trim(),
 			image: image?.trim() || null,
 			visibility,
-			owner: ownerId,
-			createdBy: ownerId,
+			departmentId: visibility === 'department' ? departmentId : null,
+			owner: actor._id,
+			createdBy: actor._id,
 			...(aiConfiguration ? { aiConfiguration } : {}),
 			...(promptTemplateId ? { promptTemplate: promptTemplateId } : {}),
 		});
 
 		try {
-			await GroupMember.create({ group: group._id, user: ownerId, role: GROUP_ROLES.OWNER });
+			await GroupMember.create({ orgId, group: group._id, user: actor._id, role: GROUP_ROLES.OWNER });
 			return group;
 		} catch (error) {
 			try {
-				await Group.deleteOne({ _id: group._id });
+				await Group.deleteOne({ _id: group._id, orgId });
 			} catch (cleanupError) {
 				logger.error('Failed to clean up partially created group', { error: cleanupError, groupId: group._id.toString() });
 			}
@@ -75,92 +119,83 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 		}
 	}
 
-	async function getAIConfiguration({ groupId, requesterId }) {
-		await requireActiveGroup(groupId);
-		await requireActiveMembership(groupId, requesterId);
-		const group = await Group.findById(groupId).populate('promptTemplate').lean();
+	async function getAIConfiguration({ orgId, groupId, requesterId }) {
+		await verifyMemberAccess({ orgId, groupId, userId: requesterId });
+		const group = await Group.findOne({ _id: groupId, orgId }).populate('promptTemplate').lean();
 		return {
 			aiConfiguration: group.aiConfiguration || {},
 			promptTemplate: group.promptTemplate || null,
 		};
 	}
 
-	async function configureAI({ groupId, actorId, aiConfiguration }) {
-		await requirePermission(groupId, actorId, 'MANAGE_GROUP');
-		const template = await workspacePromptService.getOrCreateWorkspacePrompt(aiConfiguration, logger);
-		const group = await Group.findByIdAndUpdate(
-			groupId,
-			{
-				$set: {
-					aiConfiguration,
-					promptTemplate: template._id,
-				},
-			},
-			{ new: true }
+	async function configureAI({ orgId, groupId, actorId, aiConfiguration }) {
+		await requirePermission(orgId, groupId, actorId, 'MANAGE_GROUP');
+		const template = await workspacePromptService.getOrCreateWorkspacePrompt(orgId, aiConfiguration, logger);
+		const group = await Group.findOneAndUpdate(
+			{ _id: groupId, orgId },
+			{ $set: { aiConfiguration, promptTemplate: template._id } },
+			{ new: true },
 		).populate('promptTemplate');
-		eventBus.publish('AI_CONFIGURATION_UPDATED', {
-			groupId: groupId.toString(),
-			actorId: actorId.toString(),
-		});
+		eventBus.publish('AI_CONFIGURATION_UPDATED', { orgId: idString(orgId), groupId: idString(groupId), actorId: idString(actorId) });
 		return { group, promptTemplate: template };
 	}
 
-	async function joinGroup({ groupId, userId }) {
-		const group = await requireActiveGroup(groupId);
-		if (group.visibility !== 'public') throw new AuthorizationError('This group requires an invitation');
-		const existing = await GroupMember.findOne({ group: groupId, user: userId });
+	async function joinGroup({ orgId, user, groupId }) {
+		const group = await requireOrgGroup(orgId, groupId);
+		if (!isDiscoverableBy(group, user)) throw new AuthorizationError('This group requires an invitation');
+		const existing = await GroupMember.findOne({ orgId, group: groupId, user: user._id });
 		if (existing?.banned) throw new AuthorizationError('You are banned from this group');
 		if (existing) return existing;
 		try {
-			const membership = await GroupMember.create({ group: groupId, user: userId });
-			eventBus.publish('MEMBER_JOINED', { groupId: groupId.toString(), userId: userId.toString(), userName: (await User.findById(userId).select('name username').lean())?.name });
+			const membership = await GroupMember.create({ orgId, group: groupId, user: user._id });
+			eventBus.publish('MEMBER_JOINED', { orgId: idString(orgId), groupId: idString(groupId), userId: idString(user._id), userName: user.name });
 			return membership;
 		} catch (error) {
-			if (error?.code === 11000) return GroupMember.findOne({ group: groupId, user: userId });
+			if (error?.code === 11000) return GroupMember.findOne({ orgId, group: groupId, user: user._id });
 			throw error;
 		}
 	}
 
-	async function addMember({ groupId, actorId, userId, role = GROUP_ROLES.MEMBER }) {
+	async function addMember({ orgId, groupId, actorId, userId, role = GROUP_ROLES.MEMBER }) {
 		validateGroupRole(role);
 		if (role === GROUP_ROLES.OWNER) throw new ValidationError('Ownership cannot be assigned by adding a member');
-		const actorMembership = await requirePermission(groupId, actorId, 'MANAGE_MEMBERS');
+		const actorMembership = await requirePermission(orgId, groupId, actorId, 'MANAGE_MEMBERS');
 		if (role === GROUP_ROLES.ADMIN && actorMembership.role !== GROUP_ROLES.OWNER) {
 			throw new AuthorizationError('Only the group owner can assign the admin role');
 		}
-		const existing = await GroupMember.findOne({ group: groupId, user: userId });
+		const target = await requireOrgUser(orgId, userId);
+		const existing = await GroupMember.findOne({ orgId, group: groupId, user: userId });
 		if (existing && !existing.banned) throw new ConflictError('User is already a group member');
+		let membership;
 		if (existing) {
 			existing.banned = false;
 			existing.role = role;
 			existing.joinedAt = new Date();
-			const membership = await existing.save();
-			eventBus.publish('MEMBER_JOINED', { groupId: groupId.toString(), userId: userId.toString(), userName: (await User.findById(userId).select('name username').lean())?.name });
-			return membership;
+			membership = await existing.save();
+		} else {
+			membership = await GroupMember.create({ orgId, group: groupId, user: userId, role });
 		}
-		const membership = await GroupMember.create({ group: groupId, user: userId, role });
-		eventBus.publish('MEMBER_JOINED', { groupId: groupId.toString(), userId: userId.toString(), userName: (await User.findById(userId).select('name username').lean())?.name });
+		eventBus.publish('MEMBER_JOINED', { orgId: idString(orgId), groupId: idString(groupId), userId: idString(userId), userName: target.name });
 		return membership;
 	}
 
-	async function leaveGroup({ groupId, userId }) {
-		const membership = await requireActiveMembership(groupId, userId);
+	async function leaveGroup({ orgId, groupId, userId }) {
+		const membership = await verifyMemberAccess({ orgId, groupId, userId });
 		if (membership.role === GROUP_ROLES.OWNER) throw new ConflictError('Transfer group ownership before leaving');
-		await GroupMember.deleteOne({ _id: membership._id });
-		eventBus.publish('MEMBER_LEFT', { groupId: groupId.toString(), userId: userId.toString(), userName: (await User.findById(userId).select('name username').lean())?.name });
+		await GroupMember.deleteOne({ _id: membership._id, orgId });
+		eventBus.publish('MEMBER_LEFT', { orgId: idString(orgId), groupId: idString(groupId), userId: idString(userId), userName: await userName(orgId, userId) });
 	}
 
-	async function listMembers({ groupId, requesterId }) {
-		await requireActiveGroup(groupId);
-		await requireActiveMembership(groupId, requesterId);
-		const members = await GroupMember.find({ group: groupId, banned: false })
-			.populate('user', 'name username email status')
+	async function listMembers({ orgId, groupId, requesterId }) {
+		await verifyMemberAccess({ orgId, groupId, userId: requesterId });
+		const members = await GroupMember.find({ orgId, group: groupId, banned: false })
+			.populate('user', 'name username loginId email presence accountStatus')
 			.sort({ joinedAt: 1 })
 			.lean();
 
 		return members.map((m) => {
-			const uId = m.user?._id?.toString?.() || m.user?.id || m.user?.toString?.();
-			const liveStatus = uId ? presenceService.getPresence({ userId: uId }).status : 'offline';
+			const uId = m.user?._id?.toString?.() || m.user?.toString?.();
+			const liveStatus = uId ? presenceService.getPresence({ orgId, userId: uId }).status : 'offline';
 			return {
 				id: m._id.toString(),
 				role: m.role,
@@ -171,68 +206,56 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 					_id: uId,
 					name: m.user.name,
 					username: m.user.username,
+					loginId: m.user.loginId,
 					email: m.user.email,
-					status: liveStatus,
+					presence: liveStatus,
 				} : null,
 			};
 		});
 	}
 
-	async function getGroupSummary({ groupId, requesterId }) {
-		const group = await requireActiveGroup(groupId);
-		await requireActiveMembership(groupId, requesterId);
-		const [memberCount, documentCount, members] = await Promise.all([
-			GroupMember.countDocuments({ group: groupId, banned: false }),
-			Document.countDocuments({ group: groupId }),
-			listMembers({ groupId, requesterId }),
-		]);
+	async function getGroupSummary({ orgId, groupId, requesterId }) {
+		const group = await requireOrgGroup(orgId, groupId);
+		const members = await listMembers({ orgId, groupId, requesterId });
+		const [{ memberCount, documentCount }] = await withCounts(orgId, [group]);
 		return { group, memberCount, documentCount, members };
 	}
 
-	async function listMyGroups({ userId, page = 1, limit = 30 }) {
-		const memberships = await GroupMember.find({ user: userId, banned: false })
+	async function listMyGroups({ orgId, userId, page = 1, limit = 30 }) {
+		const memberships = await GroupMember.find({ orgId, user: userId, banned: false })
 			.select('group role joinedAt')
 			.sort({ joinedAt: -1 })
 			.skip((page - 1) * limit)
 			.limit(limit)
-			.populate({ path: 'group', match: { archived: false } })
+			.populate({ path: 'group', match: { orgId, archived: false } })
 			.lean();
-		return memberships.filter(({ group }) => group);
+		return withCounts(orgId, memberships.map(({ group }) => group).filter(Boolean));
 	}
 
-	async function listMyGroupIds(userId) {
-		const memberships = await GroupMember.find({ user: userId, banned: false }).select('group').lean();
+	async function listMyGroupIds(orgId, userId) {
+		const memberships = await GroupMember.find({ orgId, user: userId, banned: false }).select('group').lean();
 		return memberships.map((m) => m.group.toString());
 	}
 
-	async function listPublicGroupsToBrowse({ userId, page = 1, limit = 30 }) {
+	async function listDiscoverableGroups({ orgId, user, page = 1, limit = 30 }) {
 		const pageNum = Math.max(1, parseInt(page, 10) || 1);
 		const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 30));
-
-		const myMemberships = await GroupMember.find({ user: userId, banned: false })
-			.select('group')
-			.lean();
-		const joinedGroupIds = myMemberships.map((m) => m.group);
+		const joinedGroupIds = (await listMyGroupIds(orgId, user._id)).map((id) => new mongoose.Types.ObjectId(id));
 
 		const query = {
-			visibility: 'public',
+			orgId,
 			archived: false,
 			_id: { $nin: joinedGroupIds },
+			...discoverableGroupFilter(user),
 		};
 
 		const [groups, total] = await Promise.all([
-			Group.find(query)
-				.sort({ createdAt: -1 })
-				.skip((pageNum - 1) * limitNum)
-				.limit(limitNum)
-				.lean(),
+			Group.find(query).sort({ createdAt: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum).lean(),
 			Group.countDocuments(query),
 		]);
-
 		const totalPages = Math.ceil(total / limitNum) || 1;
-
 		return {
-			groups,
+			groups: await withCounts(orgId, groups),
 			page: pageNum,
 			limit: limitNum,
 			total,
@@ -241,7 +264,20 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 		};
 	}
 
-	return { addMember, configureAI, createGroup, getAIConfiguration, getGroupSummary, joinGroup, leaveGroup, listMembers, listMyGroupIds, listMyGroups, listPublicGroupsToBrowse, verifyMemberAccess };
+	return {
+		addMember,
+		configureAI,
+		createGroup,
+		getAIConfiguration,
+		getGroupSummary,
+		joinGroup,
+		leaveGroup,
+		listDiscoverableGroups,
+		listMembers,
+		listMyGroupIds,
+		listMyGroups,
+		verifyMemberAccess,
+	};
 }
 
 const groupService = createGroupService();

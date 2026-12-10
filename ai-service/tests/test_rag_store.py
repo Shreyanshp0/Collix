@@ -15,6 +15,7 @@ class IngestionTests(unittest.IsolatedAsyncioTestCase):
         ):
             result = await rag_store.ingest_document(
                 document_id="document-1",
+                org_id="org-1",
                 group_id="group-1",
                 filename="notes.txt",
                 mime_type="text/plain",
@@ -23,6 +24,8 @@ class IngestionTests(unittest.IsolatedAsyncioTestCase):
 
         chunk_payload = upsert.call_args.kwargs["chunks"][0]
         self.assertEqual(embed.call_args.args[0], ["A short document."])
+        self.assertEqual(chunk_payload["orgId"], "org-1")
+        self.assertEqual(upsert.call_args.kwargs["org_id"], "org-1")
         self.assertEqual(chunk_payload["groupId"], "group-1")
         self.assertEqual(chunk_payload["documentId"], "document-1")
         self.assertEqual(chunk_payload["chunkIndex"], 0)

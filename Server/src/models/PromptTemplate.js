@@ -1,15 +1,12 @@
 import mongoose from 'mongoose';
+import requireOrgFilter from './plugins/requireOrgFilter.js';
 
 const { Schema } = mongoose;
 
 const promptTemplateSchema = new Schema(
 	{
-		fingerprint: {
-			type: String,
-			required: true,
-			unique: true,
-			index: true,
-		},
+		orgId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+		fingerprint: { type: String, required: true },
 		preferences: {
 			workspaceDomain: { type: String, required: true },
 			persona: { type: String, required: true },
@@ -49,6 +46,9 @@ const promptTemplateSchema = new Schema(
 	{ timestamps: true }
 );
 
+
+promptTemplateSchema.index({ orgId: 1, fingerprint: 1 }, { unique: true });
+promptTemplateSchema.plugin(requireOrgFilter);
 
 const PromptTemplate = mongoose.models.PromptTemplate || mongoose.model('PromptTemplate', promptTemplateSchema);
 

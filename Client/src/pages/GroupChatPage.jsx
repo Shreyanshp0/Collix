@@ -140,7 +140,7 @@ function GroupChatPage() {
             return {
               ...m,
               status: newStatus,
-              user: m.user ? { ...m.user, status: newStatus } : { id: targetUserId, status: newStatus },
+              user: m.user ? { ...m.user, presence: newStatus } : { id: targetUserId, presence: newStatus },
             };
           }
           return m;

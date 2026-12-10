@@ -11,7 +11,7 @@ const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:8000').r
 function broadcastDocumentStatus({ documentId, groupId, status, metadata = {}, error = null }) {
 	const io = getIO();
 	if (io && groupId) {
-		io.to(groupId.toString()).emit(SOCKET_EVENTS.DOCUMENT_UPDATED, {
+		io.to(`group:${groupId}`).emit(SOCKET_EVENTS.DOCUMENT_UPDATED, {
 			id: documentId.toString(),
 			documentId: documentId.toString(),
 			groupId: groupId.toString(),
@@ -26,10 +26,10 @@ function broadcastDocumentStatus({ documentId, groupId, status, metadata = {}, e
 export function createDocumentProcessor({ queue = queueProvider, logger = defaultLogger } = {}) {
 	assertLogger(logger);
 
-	async function processDocument(documentId) {
-		if (!documentId) return null;
+	async function processDocument(documentId, orgId) {
+		if (!documentId || !orgId) return null;
 
-		const document = await Document.findById(documentId);
+		const document = await Document.findOne({ _id: documentId, orgId });
 		if (!document) {
 			logger.warn('Document not found for processing', { documentId });
 			return null;
@@ -58,6 +58,7 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 					'X-AI-Service-Token': process.env.AI_SERVICE_TOKEN || '',
 				},
 				body: JSON.stringify({
+					orgId: document.orgId.toString(),
 					documentId: document._id.toString(),
 					groupId: document.group.toString(),
 					filename: document.originalName || document.name,
@@ -96,6 +97,7 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 			});
 
 			eventBus.publish('DOCUMENT_READY', {
+				orgId: document.orgId.toString(),
 				documentId: document._id.toString(),
 				groupId: document.group?.toString(),
 				uploadedBy: document.uploadedBy?.toString(),
@@ -122,6 +124,7 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 			});
 
 			eventBus.publish('DOCUMENT_FAILED', {
+				orgId: document.orgId.toString(),
 				documentId: document._id.toString(),
 				groupId: document.group?.toString(),
 				uploadedBy: document.uploadedBy?.toString(),
@@ -133,14 +136,14 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 		}
 	}
 
-	function enqueueDocument(documentId) {
-		if (!documentId) return null;
+	function enqueueDocument(documentId, orgId) {
+		if (!documentId || !orgId) return null;
 
 		return queue.enqueue({
 			name: `process-document-${documentId}`,
 			run: async () => {
-				const updatedDoc = await Document.findByIdAndUpdate(
-					documentId,
+				const updatedDoc = await Document.findOneAndUpdate(
+					{ _id: documentId, orgId },
 					{ processingStatus: DOCUMENT_PROCESSING_STATUS.QUEUED },
 					{ new: true }
 				);
@@ -151,7 +154,7 @@ export function createDocumentProcessor({ queue = queueProvider, logger = defaul
 						status: DOCUMENT_PROCESSING_STATUS.QUEUED,
 					});
 				}
-				return processDocument(documentId);
+				return processDocument(documentId, orgId);
 			},
 		});
 	}

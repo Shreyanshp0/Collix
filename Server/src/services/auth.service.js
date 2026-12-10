@@ -1,21 +1,24 @@
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import Organization from '../models/Organization.js';
 import User from '../models/User.js';
 import GroupMember from '../models/GroupMember.js';
-import { AuthenticationError, ConflictError } from '../utils/AppError.js';
+import { ORG_ROLES } from '../constants/roles.js';
+import { AuthenticationError, ConflictError, ValidationError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
-import { validateLoginInput, validateRegistrationInput } from '../validators/auth.validator.js';
+import audit from './audit.service.js';
+import { requireOrgGroup } from './orgScope.service.js';
 
 const SALT_ROUNDS = 10;
-const TOKEN_EXPIRY = '7d';
+const ORG_CACHE_TTL_MS = 60_000;
+const GENERIC_LOGIN_ERROR = 'Invalid workspace, login ID or password';
+// Compared against when the user does not exist, so response time does not reveal which part was wrong.
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('collix-timing-equalizer', SALT_ROUNDS);
 
 function getJwtSecret() {
 	if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not defined');
 	return process.env.JWT_SECRET;
-}
-
-function normalizeEmail(email) {
-	return email.trim().toLowerCase();
 }
 
 function escapeRegex(text) {
@@ -32,6 +35,11 @@ function sanitizeUser(user) {
 	return plainUser;
 }
 
+function toOrganizationSummary(organization) {
+	if (!organization) return null;
+	return { id: organization._id.toString(), name: organization.name, slug: organization.slug };
+}
+
 async function hashPassword(password) {
 	return bcrypt.hash(password, SALT_ROUNDS);
 }
@@ -41,89 +49,197 @@ async function comparePassword(password, passwordHash) {
 }
 
 function generateToken(user) {
-	return jwt.sign({ userId: user._id.toString() }, getJwtSecret(), { expiresIn: TOKEN_EXPIRY });
+	return jwt.sign(
+		{
+			sub: user._id.toString(),
+			orgId: user.orgId.toString(),
+			orgRole: user.orgRole,
+			tv: user.tokenVersion || 0,
+			mcp: Boolean(user.mustChangePassword),
+		},
+		getJwtSecret(),
+		{ expiresIn: process.env.JWT_EXPIRES_IN || '12h' },
+	);
 }
 
 function verifyToken(token) {
 	return jwt.verify(token, getJwtSecret());
 }
 
+// shortcut: in-process cache, single instance only; move to Redis before scaling out
+const organizationCache = new Map();
+
+async function getOrganization(orgId) {
+	const key = String(orgId);
+	const cached = organizationCache.get(key);
+	if (cached && cached.expiresAt > Date.now()) return cached.organization;
+	const organization = await Organization.findById(orgId).lean();
+	organizationCache.set(key, { organization, expiresAt: Date.now() + ORG_CACHE_TTL_MS });
+	return organization;
+}
+
+function invalidateOrganizationCache(orgId) {
+	if (orgId) organizationCache.delete(String(orgId));
+	else organizationCache.clear();
+}
+
+// Shared by HTTP and socket auth: every rejection is a plain 401 so nothing about the account leaks.
+async function loadAuthContext(token) {
+	let decoded;
+	try {
+		decoded = verifyToken(token);
+	} catch {
+		throw new AuthenticationError();
+	}
+	const { sub, orgId, tv } = decoded || {};
+	if (!mongoose.isValidObjectId(sub) || !mongoose.isValidObjectId(orgId)) throw new AuthenticationError();
+
+	const user = await User.findOne({ _id: sub, orgId });
+	if (!user || user.accountStatus !== 'active' || user.tokenVersion !== tv || String(user.orgId) !== orgId) {
+		throw new AuthenticationError();
+	}
+	const organization = await getOrganization(orgId);
+	if (!organization || organization.status !== 'active') throw new AuthenticationError();
+
+	return { user, organization, auth: { userId: user._id.toString(), orgId, orgRole: user.orgRole } };
+}
+
+function isTransactionUnsupported(error) {
+	return error?.code === 20 || /Transaction numbers are only allowed/i.test(error?.message || '');
+}
+
 export function createAuthService({ logger = defaultLogger } = {}) {
 	assertLogger(logger);
 
-	async function registerUser({ username, email, password, avatar }) {
-		validateRegistrationInput({ username, email, password });
-		const normalizedUsername = username.trim();
-		const normalizedEmail = normalizeEmail(email);
-		const existingUser = await User.findOne({
-			$or: [{ username: normalizedUsername }, { email: normalizedEmail }],
-		}).lean();
-
-		if (existingUser) {
-			throw new ConflictError(existingUser.username === normalizedUsername ? 'Username already exists' : 'Email already exists');
-		}
-
+	async function createOrganizationWithOwner(organizationDoc, ownerDoc) {
+		const session = await mongoose.startSession();
 		try {
-			const user = await User.create({
-				username: normalizedUsername,
-				email: normalizedEmail,
-				passwordHash: await hashPassword(password),
-				avatar: typeof avatar === 'string' ? avatar.trim() || null : undefined,
+			await session.withTransaction(async () => {
+				await Organization.create([organizationDoc], { session });
+				await User.create([ownerDoc], { session });
 			});
-			return { token: generateToken(user), user: sanitizeUser(user) };
+			return;
 		} catch (error) {
-			if (error?.code === 11000) throw new ConflictError('Username or email already exists');
-			logger.error('User registration failed', { error, username: normalizedUsername });
+			if (!isTransactionUnsupported(error)) throw error;
+			logger.warn('MongoDB transactions unsupported; creating company without a transaction');
+		} finally {
+			await session.endSession();
+		}
+		// Standalone mongod: create-then-compensate, as group.service.createGroup does.
+		await Organization.create(organizationDoc);
+		try {
+			await User.create(ownerDoc);
+		} catch (error) {
+			await Organization.deleteOne({ _id: organizationDoc._id }).catch((cleanupError) => {
+				logger.error('Failed to clean up partially created company', { error: cleanupError, orgId: organizationDoc._id.toString() });
+			});
 			throw error;
 		}
 	}
 
-	async function loginUser({ email, password }) {
-		validateLoginInput({ email, password });
-		const user = await User.findOne({ email: normalizeEmail(email) }).select('+passwordHash');
-		if (!user || !(await comparePassword(password, user.passwordHash))) {
-			throw new AuthenticationError('Invalid email or password');
+	async function signupCompany({ companyName, slug, ownerName, loginId, email, password }, { ip } = {}) {
+		if (await Organization.exists({ slug })) throw new ConflictError('Workspace URL is taken');
+
+		const orgId = new mongoose.Types.ObjectId();
+		const ownerId = new mongoose.Types.ObjectId();
+		const now = new Date();
+		try {
+			await createOrganizationWithOwner(
+				{ _id: orgId, name: companyName, slug, ownerId },
+				{
+					_id: ownerId,
+					orgId,
+					loginId,
+					name: ownerName,
+					email: email || undefined,
+					passwordHash: await hashPassword(password),
+					orgRole: ORG_ROLES.OWNER,
+					passwordChangedAt: now,
+					lastLoginAt: now,
+				},
+			);
+		} catch (error) {
+			if (error?.code === 11000) throw new ConflictError('Workspace URL is taken');
+			throw error;
 		}
-		return { token: generateToken(user), user: sanitizeUser(user) };
+
+		const [user, organization] = await Promise.all([User.findOne({ _id: ownerId, orgId }), Organization.findById(orgId).lean()]);
+		audit.record({ orgId, actorId: ownerId, action: 'org.created', targetType: 'organization', targetId: orgId, meta: { slug }, ip });
+		return { token: generateToken(user), user: sanitizeUser(user), organization: toOrganizationSummary(organization) };
 	}
 
-	async function getUserById(userId) {
-		return User.findById(userId);
+	async function loginUser({ orgSlug, loginId, password }) {
+		const organization = await Organization.findOne({ slug: orgSlug, status: 'active' }).lean();
+		const user = organization
+			? await User.findOne({ orgId: organization._id, loginId }).select('+passwordHash')
+			: null;
+		const passwordMatches = await comparePassword(password, user?.passwordHash || DUMMY_PASSWORD_HASH);
+		if (!user || !passwordMatches || user.accountStatus !== 'active') {
+			throw new AuthenticationError(GENERIC_LOGIN_ERROR);
+		}
+		user.lastLoginAt = new Date();
+		await user.save();
+		return { token: generateToken(user), user: sanitizeUser(user), organization: toOrganizationSummary(organization) };
 	}
 
-	async function searchUsers({ query, currentUserId, groupId, limit = 10 }) {
-		if (!query || typeof query !== 'string' || query.trim().length < 2) {
-			return [];
+	async function changePassword({ user, currentPassword, newPassword }) {
+		const account = await User.findOne({ _id: user._id, orgId: user.orgId }).select('+passwordHash');
+		// 400, not 401: a wrong current password must not log the user out on the client.
+		if (!account || !(await comparePassword(currentPassword, account.passwordHash))) {
+			throw new ValidationError('Current password is incorrect');
 		}
+		if (currentPassword === newPassword) throw new ValidationError('New password must be different from the current password');
+		account.passwordHash = await hashPassword(newPassword);
+		account.mustChangePassword = false;
+		account.passwordChangedAt = new Date();
+		account.tokenVersion += 1;
+		await account.save();
+		return { token: generateToken(account), user: sanitizeUser(account) };
+	}
+
+	// shortcut: bumping tokenVersion ends every session of this user, not just this one; add per-session ids if needed
+	async function logoutUser({ user }) {
+		await User.updateOne({ _id: user._id, orgId: user.orgId }, { $inc: { tokenVersion: 1 } });
+	}
+
+	async function searchUsers({ orgId, query, currentUserId, groupId, limit = 10 }) {
+		if (!query || typeof query !== 'string' || query.trim().length < 2) return [];
 
 		const safeQuery = escapeRegex(query.trim());
 		const excludeUserIds = [currentUserId];
-
 		if (groupId) {
-			const existingMembers = await GroupMember.find({ group: groupId }).select('user').lean();
-			existingMembers.forEach((m) => {
-				if (m.user) excludeUserIds.push(m.user);
-			});
+			await requireOrgGroup(orgId, groupId);
+			const existingMembers = await GroupMember.find({ orgId, group: groupId }).select('user').lean();
+			existingMembers.forEach((member) => member.user && excludeUserIds.push(member.user));
 		}
 
-		const users = await User.find({
+		return User.find({
+			orgId,
+			accountStatus: 'active',
 			_id: { $nin: excludeUserIds },
 			$or: [
 				{ name: { $regex: safeQuery, $options: 'i' } },
-				{ username: { $regex: safeQuery, $options: 'i' } },
+				{ loginId: { $regex: safeQuery, $options: 'i' } },
 			],
 		})
-			.select('_id name username avatar')
+			.select('_id name username loginId avatar')
 			.limit(limit)
 			.lean();
-
-		return users;
 	}
 
-	return { getUserById, loginUser, registerUser, searchUsers };
+	return { changePassword, loginUser, logoutUser, searchUsers, signupCompany };
 }
 
 const authService = createAuthService();
 
-export const { getUserById, loginUser, registerUser, searchUsers } = authService;
-export { comparePassword, generateToken, hashPassword, sanitizeUser, verifyToken };
+export const { changePassword, loginUser, logoutUser, searchUsers, signupCompany } = authService;
+export {
+	comparePassword,
+	generateToken,
+	hashPassword,
+	invalidateOrganizationCache,
+	loadAuthContext,
+	sanitizeUser,
+	toOrganizationSummary,
+	verifyToken,
+};

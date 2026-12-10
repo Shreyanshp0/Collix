@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import groupsApi from '../../api/groups.api.js';
 import LoadingSpinner from '../common/LoadingSpinner.jsx';
+import useAuth from '../../hooks/useAuth.jsx';
 
 function BrowseGroupsContent({ onGroupJoined, onClose }) {
+  const { organization } = useAuth();
   const [browseGroups, setBrowseGroups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -20,7 +22,7 @@ function BrowseGroupsContent({ onGroupJoined, onClose }) {
       setBrowseGroups(groupsList);
     } catch (err) {
       console.error('Failed to fetch browse groups:', err);
-      const message = err.response?.data?.message || err.message || 'Failed to load public groups';
+      const message = err.response?.data?.message || err.message || 'Failed to load groups';
       setError(message);
     } finally {
       setLoading(false);
@@ -59,11 +61,15 @@ function BrowseGroupsContent({ onGroupJoined, onClose }) {
 
   return (
     <div className="space-y-4">
+      <h3 className="text-sm font-black uppercase tracking-[0.12em] text-primaryText">
+        Discover in {organization?.name || 'your company'}
+      </h3>
       <div className="flex items-center gap-3">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search public groups..."
+          placeholder="Search groups..."
+          aria-label="Search groups"
           className="brutal-input w-full"
         />
       </div>
@@ -87,7 +93,7 @@ function BrowseGroupsContent({ onGroupJoined, onClose }) {
         </div>
       ) : filtered.length === 0 ? (
         <div className="border-2 border-border bg-[#0f131b] px-4 py-8 text-center text-sm font-bold uppercase tracking-[0.12em] text-secondaryText">
-          No public groups available to join.
+          No groups available to join.
         </div>
       ) : (
         <div className="max-h-64 space-y-2 overflow-y-auto pr-1 scroll-panel">
@@ -95,7 +101,7 @@ function BrowseGroupsContent({ onGroupJoined, onClose }) {
             <div key={g.id} className="flex items-center justify-between rounded-sm border-2 border-border bg-[#11161f] px-3 py-2">
               <div className="min-w-0 flex-1 pr-2">
                 <div className="truncate text-sm font-black uppercase text-primaryText">{g.name}</div>
-                <div className="truncate text-xs text-secondaryText">{g.description || 'Public workspace group'}</div>
+                <div className="truncate text-xs text-secondaryText">{g.description || (g.visibility === 'department' ? 'Department group' : 'Company-wide group')}</div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button

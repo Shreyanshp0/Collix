@@ -13,7 +13,7 @@ function MemberList({ members = [] }) {
         const userObj = member.user || member;
         const name = userObj.name || userObj.username || member.name || 'Member';
         const role = member.role || 'MEMBER';
-        const status = (member.status || userObj.status || 'offline').toLowerCase();
+        const status = (member.status || userObj.presence || 'offline').toLowerCase();
         const statusClass = statusClasses[status] || statusClasses.offline;
 
         return (

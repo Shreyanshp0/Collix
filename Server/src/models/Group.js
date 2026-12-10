@@ -1,9 +1,12 @@
 import mongoose from 'mongoose';
+import requireOrgFilter from './plugins/requireOrgFilter.js';
 
 const { Schema } = mongoose;
 
 const groupSchema = new Schema(
 	{
+		orgId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+		departmentId: { type: Schema.Types.ObjectId, ref: 'Department', default: null },
 		name: {
 			type: String,
 			required: [true, 'Group name is required'],
@@ -15,7 +18,7 @@ const groupSchema = new Schema(
 		owner: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
 		visibility: {
 			type: String,
-			enum: ['public', 'private'],
+			enum: ['private', 'department', 'org'],
 			default: 'private',
 		},
 		createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -35,8 +38,11 @@ const groupSchema = new Schema(
 	{ timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
 
-groupSchema.index({ visibility: 1, archived: 1, createdAt: -1 });
+groupSchema.index({ orgId: 1, visibility: 1, archived: 1, createdAt: -1 });
+groupSchema.index({ orgId: 1, departmentId: 1, archived: 1 });
 groupSchema.index({ createdBy: 1, createdAt: -1 });
+
+groupSchema.plugin(requireOrgFilter);
 
 const Group = mongoose.models.Group || mongoose.model('Group', groupSchema);
 

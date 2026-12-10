@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import requireOrgFilter from './plugins/requireOrgFilter.js';
 
 const { Schema } = mongoose;
 
@@ -15,6 +16,7 @@ const documentMetadataSchema = new Schema(
 
 const documentSchema = new Schema(
 	{
+		orgId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
 		group: { type: Schema.Types.ObjectId, ref: 'Group', required: true },
 		uploadedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
 		name: { type: String, required: true, trim: true, maxlength: 255 },
@@ -45,9 +47,11 @@ documentSchema.virtual('groupId').get(function groupId() {
 	return this.group?._id || this.group || null;
 });
 
-documentSchema.index({ group: 1, uploadedAt: -1 });
+documentSchema.index({ orgId: 1, group: 1, uploadedAt: -1 });
 documentSchema.index({ group: 1, processingStatus: 1 });
 documentSchema.index({ uploadedBy: 1, uploadedAt: -1 });
+
+documentSchema.plugin(requireOrgFilter);
 
 const Document = mongoose.models.Document || mongoose.model('Document', documentSchema);
 

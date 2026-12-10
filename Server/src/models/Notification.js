@@ -1,10 +1,12 @@
 import mongoose from 'mongoose';
+import requireOrgFilter from './plugins/requireOrgFilter.js';
 import { NOTIFICATION_CATEGORIES, NOTIFICATION_PRIORITY, NOTIFICATION_STATUS } from '../constants/notificationCategories.js';
 
 const { Schema } = mongoose;
 
 const notificationSchema = new Schema(
 	{
+		orgId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
 		recipient: {
 			type: Schema.Types.ObjectId,
 			ref: 'User',
@@ -85,9 +87,11 @@ const notificationSchema = new Schema(
 	{ timestamps: true }
 );
 
-notificationSchema.index({ recipient: 1, status: 1, createdAt: -1 });
-notificationSchema.index({ recipient: 1, category: 1, createdAt: -1 });
-notificationSchema.index({ recipient: 1, deduplicationKey: 1 });
+notificationSchema.index({ orgId: 1, recipient: 1, status: 1, createdAt: -1 });
+notificationSchema.index({ orgId: 1, recipient: 1, category: 1, createdAt: -1 });
+notificationSchema.index({ orgId: 1, recipient: 1, deduplicationKey: 1 });
+
+notificationSchema.plugin(requireOrgFilter);
 
 const Notification = mongoose.models.Notification || mongoose.model('Notification', notificationSchema);
 

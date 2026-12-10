@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Notification from '../models/Notification.js';
 import GroupMember from '../models/GroupMember.js';
 import User from '../models/User.js';
@@ -20,20 +21,22 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		}
 	}
 
-	async function getUnreadCount({ userId }) {
+	async function getUnreadCount({ orgId, userId }) {
 		const count = await Notification.countDocuments({
+			orgId,
 			recipient: userId,
 			status: NOTIFICATION_STATUS.UNREAD,
 		});
 		return { count };
 	}
 
-	async function emitUnreadCount(userId) {
-		const { count } = await getUnreadCount({ userId });
+	async function emitUnreadCount(orgId, userId) {
+		const { count } = await getUnreadCount({ orgId, userId });
 		emitSocketNotification(userId, 'notification:unread-count', { count });
 	}
 
 	async function createNotification({
+		orgId,
 		recipientId,
 		actorId = null,
 		groupId = null,
@@ -50,18 +53,22 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		data = {},
 	}) {
 		if (!recipientId) return null;
+		if (!orgId) {
+			logger.error('Notification dropped: missing orgId', { type });
+			return null;
+		}
 		// Central self-notification guard. Every publisher routes through this method,
 		// so an actor can never persist or receive a notification for their own action.
 		if (actorId && recipientId.toString() === actorId.toString()) return null;
-		const preferences = await getUserPreferences({ userId: recipientId });
+		const preferences = await getUserPreferences({ orgId, userId: recipientId });
 		if (preferences.categories?.[category] === false) return null;
 
 		let notification;
 		let wasUpdated = false;
 		if (deduplicationKey) {
-			wasUpdated = Boolean(await Notification.exists({ recipient: recipientId, deduplicationKey }));
+			wasUpdated = Boolean(await Notification.exists({ orgId, recipient: recipientId, deduplicationKey }));
 			notification = await Notification.findOneAndUpdate(
-				{ recipient: recipientId, deduplicationKey },
+				{ orgId, recipient: recipientId, deduplicationKey },
 				{
 					actor: actorId,
 					group: groupId,
@@ -81,6 +88,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 			);
 		} else {
 			notification = await Notification.create({
+				orgId,
 				recipient: recipientId,
 				actor: actorId,
 				group: groupId,
@@ -104,12 +112,13 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 
 		// Socket emit
 		emitSocketNotification(recipientId, wasUpdated ? 'notification:updated' : 'notification:new', dto);
-		await emitUnreadCount(recipientId);
+		await emitUnreadCount(orgId, recipientId);
 
 		return dto;
 	}
 
 	async function createGroupNotification({
+		orgId,
 		groupId,
 		actorId = null,
 		category = NOTIFICATION_CATEGORIES.GROUP,
@@ -124,15 +133,16 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		target = {},
 		data = {},
 	}) {
-		if (!groupId) return [];
+		if (!groupId || !orgId) return [];
 
-		const members = await GroupMember.find({ group: groupId, banned: false }).select('user').lean();
+		const members = await GroupMember.find({ orgId, group: groupId, banned: false }).select('user').lean();
 		const recipientIds = members
 			.map((m) => m.user?.toString())
 			.filter((uId) => uId && uId !== actorId?.toString());
 
 		const promises = recipientIds.map((recipientId) =>
 			createNotification({
+				orgId,
 				recipientId,
 				actorId,
 				groupId,
@@ -153,11 +163,11 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		return Promise.all(promises);
 	}
 
-	async function listNotifications({ userId, category, status, page = 1, limit = 30 }) {
+	async function listNotifications({ orgId, userId, category, status, page = 1, limit = 30 }) {
 		const pageNum = Math.max(1, parseInt(page, 10) || 1);
 		const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 30));
 
-		const query = { recipient: userId };
+		const query = { orgId, recipient: userId };
 		if (category) query.category = category;
 		if (status) query.status = status;
 
@@ -169,7 +179,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 				.populate(['actor', 'group'])
 				.lean(),
 			Notification.countDocuments(query),
-			Notification.countDocuments({ recipient: userId, status: NOTIFICATION_STATUS.UNREAD }),
+			Notification.countDocuments({ orgId, recipient: userId, status: NOTIFICATION_STATUS.UNREAD }),
 		]);
 
 		const totalPages = Math.ceil(total / limitNum) || 1;
@@ -187,9 +197,10 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		};
 	}
 
-	async function markRead({ notificationId, userId }) {
+	async function markRead({ orgId, notificationId, userId }) {
+		if (!mongoose.isValidObjectId(notificationId)) return null;
 		const notification = await Notification.findOneAndUpdate(
-			{ _id: notificationId, recipient: userId },
+			{ _id: notificationId, orgId, recipient: userId },
 			{ $set: { status: NOTIFICATION_STATUS.READ, readAt: new Date() } },
 			{ new: true }
 		).populate(['actor', 'group']);
@@ -198,13 +209,13 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		const dto = toNotificationDto(notification);
 
 		emitSocketNotification(userId, 'notification:read', { id: notificationId });
-		await emitUnreadCount(userId);
+		await emitUnreadCount(orgId, userId);
 
 		return dto;
 	}
 
-	async function markAllRead({ userId, category }) {
-		const query = { recipient: userId, status: NOTIFICATION_STATUS.UNREAD };
+	async function markAllRead({ orgId, userId, category }) {
+		const query = { orgId, recipient: userId, status: NOTIFICATION_STATUS.UNREAD };
 		if (category) query.category = category;
 
 		await Notification.updateMany(query, {
@@ -212,26 +223,27 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		});
 
 		emitSocketNotification(userId, 'notification:read-all', { category: category || 'all' });
-		await emitUnreadCount(userId);
+		await emitUnreadCount(orgId, userId);
 
 		return { success: true };
 	}
 
-	async function deleteNotification({ notificationId, userId }) {
-		const result = await Notification.deleteOne({ _id: notificationId, recipient: userId });
+	async function deleteNotification({ orgId, notificationId, userId }) {
+		if (!mongoose.isValidObjectId(notificationId)) return { success: false };
+		const result = await Notification.deleteOne({ _id: notificationId, orgId, recipient: userId });
 		if (result.deletedCount > 0) {
 			emitSocketNotification(userId, 'notification:deleted', { id: notificationId });
-			await emitUnreadCount(userId);
+			await emitUnreadCount(orgId, userId);
 		}
 		return { success: result.deletedCount > 0 };
 	}
 
-	async function getUserPreferences({ userId }) {
-		const user = await User.findById(userId).select('notificationPreferences').lean();
+	async function getUserPreferences({ orgId, userId }) {
+		const user = await User.findOne({ _id: userId, orgId }).select('notificationPreferences').lean();
 		return user?.notificationPreferences || { browser: true, categories: { chat: true, documents: true, ai: true, group: true, system: true } };
 	}
 
-	async function updateUserPreferences({ userId, preferences = {} }) {
+	async function updateUserPreferences({ orgId, userId, preferences = {} }) {
 		const allowedCategories = ['chat', 'documents', 'ai', 'group', 'system'];
 		const updates = {};
 		if (typeof preferences.browser === 'boolean') updates['notificationPreferences.browser'] = preferences.browser;
@@ -240,8 +252,8 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 				if (typeof preferences.categories[category] === 'boolean') updates[`notificationPreferences.categories.${category}`] = preferences.categories[category];
 			}
 		}
-		const user = await User.findByIdAndUpdate(userId, { $set: updates }, { new: true }).select('notificationPreferences').lean();
-		return user?.notificationPreferences || getUserPreferences({ userId });
+		const user = await User.findOneAndUpdate({ _id: userId, orgId }, { $set: updates }, { new: true }).select('notificationPreferences').lean();
+		return user?.notificationPreferences || getUserPreferences({ orgId, userId });
 	}
 
 	// Register Event Bus Listeners
@@ -256,6 +268,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		// 1. Document Uploaded
 			subscribe('DOCUMENT_UPLOADED', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId,
 				actorId: payload.uploadedBy,
 				category: NOTIFICATION_CATEGORIES.DOCUMENTS,
@@ -272,6 +285,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		// 2. Document Ready
 		subscribe('DOCUMENT_READY', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId,
 				actorId: payload.uploadedBy,
 				category: NOTIFICATION_CATEGORIES.DOCUMENTS,
@@ -289,6 +303,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		// 3. Document Failed
 		subscribe('DOCUMENT_FAILED', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId,
 				actorId: payload.uploadedBy,
 				category: NOTIFICATION_CATEGORIES.DOCUMENTS,
@@ -306,6 +321,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		// 4. AI Response Ready
 		subscribe('AI_RESPONSE_READY', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId,
 				actorId: payload.askedBy,
 				category: NOTIFICATION_CATEGORIES.AI,
@@ -321,6 +337,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 
 		subscribe('AI_CONFIGURATION_UPDATED', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId,
 				actorId: payload.actorId,
 				category: NOTIFICATION_CATEGORIES.AI,
@@ -336,6 +353,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		// 5. User Mentioned
 		subscribe('MENTION_CREATED', async (payload) => {
 			await createNotification({
+				orgId: payload.orgId,
 				recipientId: payload.mentionedUserId,
 				actorId: payload.senderId,
 				groupId: payload.groupId,
@@ -354,6 +372,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 		// 6. Member Joined
 		subscribe('MEMBER_JOINED', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId,
 				actorId: payload.userId,
 				category: NOTIFICATION_CATEGORIES.GROUP,
@@ -369,6 +388,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 
 		subscribe('MESSAGE_SENT', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId,
 				actorId: payload.senderId,
 				category: NOTIFICATION_CATEGORIES.CHAT,
@@ -384,6 +404,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 
 		subscribe('MEMBER_LEFT', async (payload) => {
 			await createGroupNotification({
+				orgId: payload.orgId,
 				groupId: payload.groupId, actorId: payload.userId,
 				category: NOTIFICATION_CATEGORIES.GROUP, type: NOTIFICATION_TYPES.MEMBER_LEFT,
 				title: 'Member left', message: `${payload.userName || 'A group member'} left the group.`,
@@ -393,6 +414,7 @@ export function createNotificationService({ logger = defaultLogger } = {}) {
 
 		subscribe('ROLE_CHANGED', async (payload) => {
 			await createNotification({
+				orgId: payload.orgId,
 				recipientId: payload.userId, actorId: payload.actorId, groupId: payload.groupId,
 				category: NOTIFICATION_CATEGORIES.GROUP, type: NOTIFICATION_TYPES.ROLE_CHANGED,
 				title: 'Your group role changed', message: `Your role is now ${payload.role}.`,

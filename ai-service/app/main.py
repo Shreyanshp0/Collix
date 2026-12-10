@@ -51,6 +51,7 @@ def require_backend_token(x_ai_service_token: str | None = Header(default=None))
 
 class IngestRequest(BaseModel):
     documentId: str
+    orgId: str = Field(min_length=1)
     groupId: str
     filename: str
     mimeType: str = ""
@@ -77,6 +78,7 @@ class AskOptions(BaseModel):
 
 
 class AskRequest(BaseModel):
+    orgId: str = Field(min_length=1)
     groupId: str
     question: str
     groupName: str = ""
@@ -92,6 +94,7 @@ class WorkspacePromptRequest(BaseModel):
 
 class DeleteDocumentRequest(BaseModel):
     documentId: str
+    orgId: str = Field(min_length=1)
     groupId: str
 
 
@@ -112,6 +115,7 @@ async def ingest(req: IngestRequest, _auth: None = Depends(require_backend_token
     try:
         return await ingest_document(
             document_id=req.documentId,
+            org_id=req.orgId,
             group_id=req.groupId,
             filename=req.filename,
             mime_type=req.mimeType,
@@ -135,6 +139,7 @@ async def ask(req: AskRequest, _auth: None = Depends(require_backend_token)):
 
     opts = req.options
     initial_state = {
+        "org_id": req.orgId,
         "group_id": req.groupId,
         "question": req.question.strip(),
         "group_name": req.groupName,
@@ -190,6 +195,7 @@ async def workspace_prompt(req: WorkspacePromptRequest, _auth: None = Depends(re
 async def delete_document(req: DeleteDocumentRequest, _auth: None = Depends(require_backend_token)):
     try:
         deleted_count = delete_document_vectors(
+            org_id=req.orgId,
             group_id=req.groupId,
             document_id=req.documentId,
         )

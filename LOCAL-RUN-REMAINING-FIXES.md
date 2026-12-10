@@ -43,20 +43,23 @@ The app uses MongoDB Cloud and Qdrant Cloud with local services at:
 
 These are not used by the current core chat, group, document, and AI workflow:
 
-- Logout and refresh-token endpoints have unimplemented controller stubs and
-  are not registered. The client logout clears local auth state.
+- The refresh-token endpoint is not implemented; tokens expire after
+  `JWT_EXPIRES_IN`. Logout (`POST /auth/logout`) ends every session of that
+  user (it bumps `tokenVersion`).
 - Group update and deletion handlers are unimplemented and have no routes.
 - Notification preference endpoints exist in the backend but are not wired
   into the client.
-- The rate-limit middleware and MongoDB EmbeddingChunk model are placeholders;
-  neither is used by the active Qdrant RAG path.
+- Rate limits (login, company sign-up, password change) are kept in memory,
+  so they are per backend instance.
 
 ## Remaining end-to-end checks
 
 1. Start the AI service and confirm http://localhost:8000/ready reports ready.
 2. Start the backend and confirm http://localhost:5000/api/v1/health responds.
 3. Start the frontend at http://localhost:5173 and confirm the login page loads.
-4. Register, sign in, create a group, and send messages.
+4. Create a company on /signup, create a group, and send messages. Existing
+   databases must be migrated first (see "Upgrading an existing database to
+   companies" in README.md); everyone signs in again afterwards.
 5. Upload a PDF, DOCX, TXT, or Markdown file and confirm it reaches ready.
 6. Ask the group AI a question and confirm a saved reply with document citations.
 

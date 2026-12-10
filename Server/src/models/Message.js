@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import requireOrgFilter from './plugins/requireOrgFilter.js';
 
 const { Schema } = mongoose;
 
@@ -56,6 +57,7 @@ const aiMetadataSchema = new Schema(
 
 const messageSchema = new Schema(
 	{
+		orgId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
 		group: { type: Schema.Types.ObjectId, ref: 'Group', required: true },
 		sender: { type: Schema.Types.ObjectId, ref: 'User', default: null },
 		message: {
@@ -89,9 +91,11 @@ const messageSchema = new Schema(
 	{ timestamps: true, strict: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
 
-messageSchema.index({ group: 1, createdAt: -1 });
+messageSchema.index({ orgId: 1, group: 1, createdAt: -1 });
 messageSchema.index({ sender: 1, createdAt: -1 });
 messageSchema.index({ replyTo: 1 });
+
+messageSchema.plugin(requireOrgFilter);
 
 const Message = mongoose.models.Message || mongoose.model('Message', messageSchema);
 

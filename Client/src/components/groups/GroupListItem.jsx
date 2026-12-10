@@ -47,7 +47,7 @@ function GroupListItem({ group, meta = {} }) {
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2">
                 <span className="text-primaryText">📄</span>
-                <span>{docs} Docs</span>
+                <span>{group.documentCount ?? docs} Docs</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-primaryText">💬</span>
@@ -55,7 +55,7 @@ function GroupListItem({ group, meta = {} }) {
               </div>
               <div className="flex items-center gap-2">
                 <Users className="h-3.5 w-3.5 text-presenceGreen" strokeWidth={2.25} />
-                <span>{group.members} Members</span>
+                <span>{group.memberCount ?? 0} Members</span>
               </div>
             </div>
 

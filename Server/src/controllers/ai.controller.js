@@ -6,6 +6,7 @@ import { success } from '../utils/response.js';
 export const askAi = asyncHandler(async (req, res) => {
 	const { groupId, question, stream, requestId } = validateAiAskBody(req.body);
 	const result = await aiOrchestrator.ask({
+		orgId: req.auth.orgId,
 		groupId,
 		question: question.trim(),
 		userId: req.user?._id,

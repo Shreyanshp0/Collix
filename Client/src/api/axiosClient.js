@@ -22,11 +22,22 @@ axiosClient.interceptors.request.use(
   (error) => Promise.reject(error),
 );
 
+export const UNAUTHORIZED_EVENT = 'collix:unauthorized';
+export const PASSWORD_CHANGE_EVENT = 'collix:password-change-required';
+
+// A wrong password on these is a normal 401, not an expired session.
+const CREDENTIAL_ROUTES = ['/auth/login', '/auth/signup-company', '/auth/logout'];
+
 axiosClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const status = error.response?.status;
+    const isCredentialRoute = CREDENTIAL_ROUTES.some((route) => error.config?.url?.endsWith(route));
+    if (status === 401 && !isCredentialRoute) {
       localStorage.removeItem(TOKEN_KEY);
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    } else if (status === 403 && error.response?.data?.error?.code === 'PASSWORD_CHANGE_REQUIRED') {
+      window.dispatchEvent(new Event(PASSWORD_CHANGE_EVENT));
     }
     return Promise.reject(error);
   },

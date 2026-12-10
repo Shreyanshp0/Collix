@@ -1,36 +1,53 @@
-import { loginUser, registerUser, sanitizeUser, searchUsers } from '../services/auth.service.js';
-import { NotImplementedError } from '../utils/AppError.js';
+import {
+	changePassword as changeUserPassword,
+	loginUser,
+	logoutUser,
+	sanitizeUser,
+	searchUsers,
+	signupCompany as createCompany,
+	toOrganizationSummary,
+} from '../services/auth.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { created, success } from '../utils/response.js';
-import { toRealtimeUserDto, toUserDto } from '../mappers/user.mapper.js';
-import { validateLoginInput, validateRegistrationInput } from '../validators/auth.validator.js';
+import { toAccountDto, toRealtimeUserDto } from '../mappers/user.mapper.js';
 
-const register = asyncHandler(async (req, res) => {
-	const { username, email, password, avatar } = req.body || {};
-	validateRegistrationInput({ username, email, password });
-	const result = await registerUser({ username, email, password, avatar });
-	return created(res, { message: 'User registered successfully', data: { token: result.token, user: toUserDto(result.user) } });
+const signupCompany = asyncHandler(async (req, res) => {
+	const result = await createCompany(req.body, { ip: req.ip });
+	return created(res, {
+		message: 'Company created successfully',
+		data: { token: result.token, user: toAccountDto(result.user), organization: result.organization },
+	});
 });
 
 const login = asyncHandler(async (req, res) => {
-	const { email, password } = req.body || {};
-	validateLoginInput({ email, password });
-	const result = await loginUser({ email, password });
-	return success(res, { message: 'Login successful', data: { token: result.token, user: toUserDto(result.user) } });
+	const result = await loginUser(req.body);
+	return success(res, {
+		message: 'Login successful',
+		data: { token: result.token, user: toAccountDto(result.user), organization: result.organization },
+	});
 });
 
-const getProfile = asyncHandler(async (req, res) => {
-	return success(res, { message: 'Authenticated user fetched successfully', data: { user: toUserDto(sanitizeUser(req.user)) } });
+const me = asyncHandler(async (req, res) => {
+	return success(res, {
+		message: 'Authenticated user fetched successfully',
+		data: { user: toAccountDto(sanitizeUser(req.user)), organization: toOrganizationSummary(req.organization) },
+	});
+});
+
+const changePassword = asyncHandler(async (req, res) => {
+	const result = await changeUserPassword({ user: req.user, ...req.body });
+	return success(res, { message: 'Password changed successfully', data: { token: result.token, user: toAccountDto(result.user) } });
+});
+
+const logout = asyncHandler(async (req, res) => {
+	await logoutUser({ user: req.user });
+	return success(res, { message: 'Logged out successfully', data: {} });
 });
 
 const search = asyncHandler(async (req, res) => {
 	const { q, groupId } = req.query;
-	const users = await searchUsers({ query: q, currentUserId: req.user._id, groupId });
+	const users = await searchUsers({ orgId: req.auth.orgId, query: q, currentUserId: req.user._id, groupId });
 	return success(res, { message: 'Users fetched successfully', data: { users: users.map(toRealtimeUserDto) } });
 });
 
-const refresh = asyncHandler(async () => { throw new NotImplementedError('Refresh token authentication'); });
-const logout = asyncHandler(async () => { throw new NotImplementedError('Logout'); });
-
-export { getProfile, login, logout, refresh, register, search };
-export { getProfile as me };
+export { changePassword, login, logout, me, search, signupCompany };
