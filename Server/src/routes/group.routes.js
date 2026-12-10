@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import authenticate from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
-import { addMember, browse, configureAI, create, getAIConfig, getById, join, leave, list, listMembers } from '../controllers/group.controller.js';
-import { validateAddMemberInput, validateGroupParams, validateNewGroup } from '../validators/group.validator.js';
+import { addMember, archive, browse, configureAI, create, getAIConfig, getById, join, leave, list, listMembers, removeMember, transferOwnership } from '../controllers/group.controller.js';
+import { validateAddMemberInput, validateGroupMemberParams, validateGroupParams, validateNewGroup, validateUserIdBody } from '../validators/group.validator.js';
 import { validatePagination } from '../validators/message.validator.js';
 import { NotImplementedError } from '../utils/AppError.js';
 import asyncHandler from '../utils/asyncHandler.js';
@@ -56,6 +56,24 @@ router.post('/groups/:groupId/members', authenticate, validate({ params: validat
  * List members in a group.
  */
 router.get('/groups/:groupId/members', authenticate, validate({ params: validateGroupParams }), listMembers);
+
+/**
+ * DELETE /api/v1/groups/:groupId/members/:userId
+ * Remove a member (group owner/admin or company admin; never the owner).
+ */
+router.delete('/groups/:groupId/members/:userId', authenticate, validate({ params: validateGroupMemberParams }), removeMember);
+
+/**
+ * POST /api/v1/groups/:groupId/archive
+ * Archive a group (group owner or company admin).
+ */
+router.post('/groups/:groupId/archive', authenticate, validate({ params: validateGroupParams }), archive);
+
+/**
+ * POST /api/v1/groups/:groupId/transfer-ownership
+ * Hand the group to another member (group owner or company admin).
+ */
+router.post('/groups/:groupId/transfer-ownership', authenticate, validate({ params: validateGroupParams, body: validateUserIdBody }), transferOwnership);
 
 /**
  * GET /api/v1/groups/:groupId/ai/configuration

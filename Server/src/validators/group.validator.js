@@ -37,6 +37,14 @@ export function validateGroupParams(params = {}) {
 	return { groupId: validateSocketObjectId(params.groupId, 'Group ID') };
 }
 
+export function validateGroupMemberParams(params = {}) {
+	return { ...validateGroupParams(params), userId: validateSocketObjectId(params.userId, 'User ID') };
+}
+
+export function validateUserIdBody(body = {}) {
+	return { userId: validateSocketObjectId(body?.userId, 'User ID') };
+}
+
 export function validateAddMemberInput({ userId, role } = {}) {
 	validateGroupRole(role);
 	if (role === GROUP_ROLES.OWNER) throw new ValidationError('Ownership cannot be assigned by adding a member');

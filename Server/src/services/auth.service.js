@@ -235,6 +235,7 @@ const authService = createAuthService();
 export const { changePassword, loginUser, logoutUser, searchUsers, signupCompany } = authService;
 export {
 	comparePassword,
+	escapeRegex,
 	generateToken,
 	hashPassword,
 	invalidateOrganizationCache,

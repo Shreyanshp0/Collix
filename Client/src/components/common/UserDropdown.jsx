@@ -2,13 +2,8 @@ import { ChevronDown, LogOut, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAuth from '../../hooks/useAuth.jsx';
+import { ADMIN_ROLES, ORG_ROLE_LABELS } from '../../lib/orgRoles.js';
 
-const ROLE_LABELS = {
-  org_owner: 'Owner',
-  org_admin: 'Admin',
-  dept_manager: 'Department manager',
-  employee: 'Employee',
-};
 
 export default function UserDropdown() {
   const { user, organization, orgRole, logout } = useAuth();
@@ -37,7 +32,7 @@ export default function UserDropdown() {
     navigate('/login');
   };
 
-  const isOrgAdmin = orgRole === 'org_owner' || orgRole === 'org_admin';
+  const isOrgAdmin = ADMIN_ROLES.includes(orgRole);
 
   const displayName =
     user?.displayName ||
@@ -99,7 +94,7 @@ export default function UserDropdown() {
               )}
 
               <p className="mt-1 truncate text-[11px] uppercase tracking-[0.12em] text-secondaryText">
-                {ROLE_LABELS[orgRole] || 'Member'}
+                {ORG_ROLE_LABELS[orgRole] || 'Member'}
                 {organization?.name ? ` · ${organization.name}` : ''}
               </p>
 

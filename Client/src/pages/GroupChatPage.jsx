@@ -1,6 +1,6 @@
 import { Activity, Hash, FileText, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import aiApi from '../api/ai.api.js';
 import groupsApi from '../api/groups.api.js';
@@ -20,6 +20,7 @@ import Modal from '../components/shared/Modal.jsx';
 
 function GroupChatPage() {
   const { groupId } = useParams();
+  const navigate = useNavigate();
   const { user: currentUser } = useAuth();
   const { socket, isConnected } = useSocket();
   const [group, setGroup] = useState(null);
@@ -121,6 +122,18 @@ function GroupChatPage() {
       socket.emit('group:leave', { groupId });
     };
   }, [socket, groupId, isConnected, appendMessage]);
+
+  // Removed from this group, or the group was archived: leave the page.
+  useEffect(() => {
+    if (!socket) return undefined;
+    const handleRemoved = (payload) => {
+      if (payload?.groupId !== groupId) return;
+      toast.error('You no longer have access to this group');
+      navigate('/groups', { replace: true });
+    };
+    socket.on('group:removed', handleRemoved);
+    return () => socket.off('group:removed', handleRemoved);
+  }, [socket, groupId, navigate]);
 
   // Ephemeral Real-time User Presence Subscription
   useEffect(() => {

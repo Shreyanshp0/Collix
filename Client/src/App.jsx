@@ -1,6 +1,12 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import LoadingSpinner from './components/common/LoadingSpinner.jsx';
 import PrivateRoute from './components/common/PrivateRoute.jsx';
+import RoleRoute from './components/common/RoleRoute.jsx';
+import { ADMIN_ROLES } from './lib/orgRoles.js';
+import AdminLayout from './pages/admin/AdminLayout.jsx';
+import AuditLogPage from './pages/admin/AuditLogPage.jsx';
+import EmployeesPage from './pages/admin/EmployeesPage.jsx';
+import OrgSettingsPage from './pages/admin/OrgSettingsPage.jsx';
 import useAuth from './hooks/useAuth.jsx';
 import MainLayout from './layouts/MainLayout.jsx';
 import ThemeWrapper from './layouts/ThemeWrapper.jsx';
@@ -38,6 +44,12 @@ function App() {
         >
           <Route path="/groups" element={<GroupsPage />} />
           <Route path="/groups/:groupId" element={<GroupChatPage />} />
+          <Route path="/admin" element={<RoleRoute allow={ADMIN_ROLES}><AdminLayout /></RoleRoute>}>
+            <Route index element={<Navigate to="/admin/employees" replace />} />
+            <Route path="employees" element={<EmployeesPage />} />
+            <Route path="settings" element={<OrgSettingsPage />} />
+            <Route path="audit-log" element={<AuditLogPage />} />
+          </Route>
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

@@ -98,7 +98,22 @@ const addMember = asyncHandler(async (req, res) => {
 	return created(res, { message: 'Member added successfully', data: { member: toMemberDto(membership) } });
 });
 
+const removeMember = asyncHandler(async (req, res) => {
+	await groupService.removeMember({ orgId: req.auth.orgId, groupId: req.params.groupId, actor: req.user, userId: req.params.userId, ip: req.ip });
+	return noContent(res);
+});
+
+const archive = asyncHandler(async (req, res) => {
+	const group = await groupService.archiveGroup({ orgId: req.auth.orgId, groupId: req.params.groupId, actor: req.user, ip: req.ip });
+	return success(res, { message: 'Group archived', data: { group: toGroupDto(group) } });
+});
+
+const transferOwnership = asyncHandler(async (req, res) => {
+	const group = await groupService.transferGroupOwnership({ orgId: req.auth.orgId, groupId: req.params.groupId, actor: req.user, userId: req.body.userId });
+	return success(res, { message: 'Group ownership transferred', data: { group: toGroupDto(group) } });
+});
+
 const update = asyncHandler(async () => { throw new NotImplementedError('Group update'); });
 const remove = asyncHandler(async () => { throw new NotImplementedError('Group deletion'); });
 
-export { addMember, browse, configureAI, create, getAIConfig, getById, join, leave, list, listMembers, remove, update };
+export { addMember, archive, browse, configureAI, create, getAIConfig, getById, join, leave, list, listMembers, remove, removeMember, transferOwnership, update };

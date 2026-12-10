@@ -3,6 +3,7 @@ import { toRealtimeUserDto } from '../mappers/user.mapper.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { registerSocketHandler, SOCKET_EVENTS } from '../utils/socket.utils.js';
 import { validateAiClientOptions } from '../validators/ai.validator.js';
+import { assertAccountActive } from '../services/accountStatus.service.js';
 import { validateSocketObjectId } from '../validators/socket.validator.js';
 import aiOrchestrator from '../services/rag/aiOrchestrator.service.js';
 
@@ -30,6 +31,7 @@ export function registerChatSocketHandlers({
 
 	register(SOCKET_EVENTS.GROUP_JOIN, async ({ groupId }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
+		await assertAccountActive(orgId, userId);
 		const membership = await groupService.verifyMemberAccess({ orgId, groupId: roomId, userId });
 		await socket.join(groupRoom(roomId));
 		return { groupId: roomId, role: membership.role };
@@ -43,6 +45,7 @@ export function registerChatSocketHandlers({
 
 	register(SOCKET_EVENTS.MESSAGE_SEND, async ({ groupId, message, type, attachments, replyTo, mentions }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
+		await assertAccountActive(orgId, userId);
 		const savedMessage = await messageService.createUserMessage({ orgId, groupId: roomId, senderId: userId, message, type, attachments, replyTo, mentions });
 		const payload = toMessageDto(savedMessage, { author: socket.user });
 		io.to(groupRoom(roomId)).emit(SOCKET_EVENTS.MESSAGE_NEW, payload);

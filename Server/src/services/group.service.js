@@ -6,12 +6,14 @@ import presenceService from './presence.services.js';
 import workspacePromptService from './rag/workspacePrompt.service.js';
 import { GROUP_PERMISSIONS, hasOrgPermission } from '../constants/permissions.js';
 import { GROUP_ROLES, isOrgAdmin } from '../constants/roles.js';
-import { AuthorizationError, ConflictError, ValidationError } from '../utils/AppError.js';
+import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { validateGroupRole, validateNewGroup } from '../validators/group.validator.js';
 import eventBus from './eventBus.service.js';
 import User from '../models/User.js';
 import { requireOrgGroup, requireOrgUser } from './orgScope.service.js';
+import audit from './audit.service.js';
+import { closeGroupRoom, removeUserFromGroupRoom } from '../socket/realtime.js';
 
 function idString(value) {
 	return value?.toString();
@@ -204,7 +206,7 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 				user: m.user ? {
 					id: uId,
 					_id: uId,
-					name: m.user.name,
+					name: m.user.accountStatus === 'deactivated' ? `${m.user.name} (deactivated)` : m.user.name,
 					username: m.user.username,
 					loginId: m.user.loginId,
 					email: m.user.email,
@@ -264,8 +266,86 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 		};
 	}
 
+	// Group owner, group admin (owner only for archive/transfer) or a company admin. Company admins need no membership.
+	async function requireGroupManager({ orgId, groupId, actor, allowGroupAdmin }) {
+		const group = await requireOrgGroup(orgId, groupId);
+		const membership = await GroupMember.findOne({ orgId, group: groupId, user: actor._id, banned: false });
+		const allowedRoles = allowGroupAdmin ? [GROUP_ROLES.OWNER, GROUP_ROLES.ADMIN] : [GROUP_ROLES.OWNER];
+		if (!isOrgAdmin(actor.orgRole) && !allowedRoles.includes(membership?.role)) {
+			throw new AuthorizationError('You do not have permission to perform this action');
+		}
+		return { group, membership };
+	}
+
+	async function removeMember({ orgId, groupId, actor, userId, ip }) {
+		const { membership: actorMembership } = await requireGroupManager({ orgId, groupId, actor, allowGroupAdmin: true });
+		if (!mongoose.isValidObjectId(userId)) throw new NotFoundError('Member');
+		const target = await GroupMember.findOne({ orgId, group: groupId, user: userId });
+		if (!target) throw new NotFoundError('Member');
+		if (target.role === GROUP_ROLES.OWNER) throw new ConflictError('Transfer group ownership before removing the owner');
+		const actingAsGroupAdmin = !isOrgAdmin(actor.orgRole) && actorMembership?.role === GROUP_ROLES.ADMIN;
+		if (actingAsGroupAdmin && target.role === GROUP_ROLES.ADMIN) {
+			throw new AuthorizationError('Group admins cannot remove other admins');
+		}
+		await GroupMember.deleteOne({ _id: target._id, orgId });
+		removeUserFromGroupRoom(userId, groupId);
+		audit.record({ orgId, actorId: actor._id, action: 'group.member_removed', targetType: 'group', targetId: groupId, meta: { userId: idString(userId) }, ip });
+		eventBus.publish('MEMBER_LEFT', { orgId: idString(orgId), groupId: idString(groupId), userId: idString(userId), userName: await userName(orgId, userId) });
+	}
+
+	async function archiveGroup({ orgId, groupId, actor, ip }) {
+		const { group } = await requireGroupManager({ orgId, groupId, actor, allowGroupAdmin: false });
+		group.archived = true;
+		await group.save();
+		closeGroupRoom(groupId);
+		audit.record({ orgId, actorId: actor._id, action: 'group.archived', targetType: 'group', targetId: groupId, ip });
+		return group;
+	}
+
+	// Makes newOwnerId the owner (joining them if needed); the previous owner stays as an admin.
+	async function assignGroupOwner({ orgId, group, newOwnerId }) {
+		await GroupMember.updateMany({ orgId, group: group._id, role: GROUP_ROLES.OWNER }, { $set: { role: GROUP_ROLES.ADMIN } });
+		await GroupMember.findOneAndUpdate(
+			{ orgId, group: group._id, user: newOwnerId },
+			{ $set: { role: GROUP_ROLES.OWNER, banned: false }, $setOnInsert: { orgId, group: group._id, user: newOwnerId, joinedAt: new Date() } },
+			{ upsert: true },
+		);
+		await Group.updateOne({ _id: group._id, orgId }, { $set: { owner: newOwnerId } });
+	}
+
+	async function transferGroupOwnership({ orgId, groupId, actor, userId }) {
+		const { group } = await requireGroupManager({ orgId, groupId, actor, allowGroupAdmin: false });
+		await requireOrgUser(orgId, userId);
+		const targetMembership = await GroupMember.findOne({ orgId, group: groupId, user: userId, banned: false });
+		if (!targetMembership) throw new ValidationError('The new owner must be a member of the group');
+		await assignGroupOwner({ orgId, group, newOwnerId: userId });
+		return requireOrgGroup(orgId, groupId);
+	}
+
+	// For deactivation: each group the user owns goes to its earliest active admin, else to fallbackOwnerId.
+	async function reassignOwnedGroups({ orgId, ownerId, fallbackOwnerId }) {
+		const owned = await GroupMember.find({ orgId, user: ownerId, role: GROUP_ROLES.OWNER }).select('group').lean();
+		let transferred = 0;
+		for (const { group: groupId } of owned) {
+			const group = await Group.findOne({ _id: groupId, orgId });
+			if (!group) continue;
+			const admins = await GroupMember.find({ orgId, group: groupId, role: GROUP_ROLES.ADMIN, banned: false, user: { $ne: ownerId } })
+				.sort({ joinedAt: 1 })
+				.populate({ path: 'user', match: { orgId, accountStatus: 'active' }, select: '_id' })
+				.lean();
+			const heir = admins.find((admin) => admin.user)?.user._id || fallbackOwnerId;
+			await assignGroupOwner({ orgId, group, newOwnerId: heir });
+			transferred += 1;
+		}
+		return transferred;
+	}
+
 	return {
 		addMember,
+		archiveGroup,
+		reassignOwnedGroups,
+		removeMember,
+		transferGroupOwnership,
 		configureAI,
 		createGroup,
 		getAIConfiguration,

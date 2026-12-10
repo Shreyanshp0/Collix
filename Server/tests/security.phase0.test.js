@@ -67,9 +67,11 @@ test('Message schema is strict at top level but keeps free-form aiMetadata', () 
 	assert.equal(doc.aiMetadata.get('displayName'), 'X');
 });
 
-test('socket MESSAGE_SEND never forwards aiMetadata', async () => {
+test('socket MESSAGE_SEND never forwards aiMetadata', async (t) => {
 	const handlers = {};
 	let received;
+	const restoreUser = stub(User, 'findOne', () => ({ select: () => ({ lean: async () => ({ accountStatus: 'active' }) }) }));
+	t.after(restoreUser);
 	registerChatSocketHandlers({
 		io: { to: () => ({ emit() {} }) },
 		socket: { id: 's', user: { _id: userId, orgId }, on: (event, fn) => { handlers[event] = fn; }, emit() {} },

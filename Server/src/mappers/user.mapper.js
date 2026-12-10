@@ -17,9 +17,10 @@ export function toUserDto(user) {
 	// If user is an unpopulated ObjectId reference or object lacking name/username, return null defensively
 	if (!user.name && !user.username) return null;
 	const id = getId(user);
+	const name = user.name || user.username;
 	return {
 		id,
-		name: user.name || user.username,
+		name: user.accountStatus === 'deactivated' ? `${name} (deactivated)` : name,
 		username: user.username,
 		avatar: user.avatar || undefined,
 		bio: user.bio || undefined,
@@ -41,6 +42,8 @@ export function toAccountDto(user) {
 		departmentIds: (user.departmentIds || []).map((id) => id.toString()),
 		accountStatus: user.accountStatus,
 		mustChangePassword: Boolean(user.mustChangePassword),
+		lastLoginAt: user.lastLoginAt || null,
+		createdAt: user.createdAt || null,
 	};
 }
 

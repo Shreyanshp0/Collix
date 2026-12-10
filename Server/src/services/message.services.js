@@ -72,7 +72,7 @@ export function createMessageService({ indexer, logger = defaultLogger } = {}) {
 		const filter = { orgId, group: groupId };
 		const [items, total] = await Promise.all([
 			Message.find(filter).sort({ createdAt: -1, _id: -1 }).skip((pagination.page - 1) * pagination.limit).limit(pagination.limit)
-				.populate('sender', 'name username loginId avatar presence').populate('readBy.user', 'name username avatar').lean(),
+				.populate('sender', 'name username loginId avatar presence accountStatus').populate('readBy.user', 'name username avatar').lean(),
 			Message.countDocuments(filter),
 		]);
 		return { items: items.reverse(), ...pagination, total, totalPages: Math.ceil(total / pagination.limit), hasNextPage: pagination.page * pagination.limit < total };
