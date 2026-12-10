@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import settings
 from app.graph import compute_confidence, rag_graph, stream_rag_ask
@@ -58,6 +58,24 @@ class IngestRequest(BaseModel):
     contentBase64: str | None = None
 
 
+class AskOptions(BaseModel):
+    """Bounded generation/retrieval settings; anything out of range is rejected with 422."""
+
+    model: str | None = None
+    temperature: float | None = Field(default=None, ge=0, le=1)
+    maxTokens: int | None = Field(default=None, ge=1, le=4096)
+    similarityThreshold: float | None = Field(default=None, ge=0, le=1)
+    candidateLimit: int | None = Field(default=None, ge=1, le=50)
+    contextChunkLimit: int | None = Field(default=None, ge=1, le=12)
+
+    @field_validator("model")
+    @classmethod
+    def model_must_be_allowed(cls, value: str | None) -> str | None:
+        if value is not None and value not in settings.allowed_model_list:
+            raise ValueError("model is not in ALLOWED_MODELS")
+        return value
+
+
 class AskRequest(BaseModel):
     groupId: str
     question: str
@@ -65,7 +83,7 @@ class AskRequest(BaseModel):
     workspacePrompt: str = ""
     recentMessages: list[dict[str, Any]] = Field(default_factory=list)
     stream: bool = False
-    options: dict[str, Any] = Field(default_factory=dict)
+    options: AskOptions = Field(default_factory=AskOptions)
 
 
 class WorkspacePromptRequest(BaseModel):
@@ -115,19 +133,19 @@ async def ask(req: AskRequest, _auth: None = Depends(require_backend_token)):
     if not req.question.strip():
         raise HTTPException(status_code=400, detail="question is required")
 
-    opts = req.options or {}
+    opts = req.options
     initial_state = {
         "group_id": req.groupId,
         "question": req.question.strip(),
         "group_name": req.groupName,
         "workspace_prompt": req.workspacePrompt,
         "recent_messages": req.recentMessages,
-        "model": opts.get("model") or settings.groq_model,
-        "temperature": opts.get("temperature", settings.ai_temperature),
-        "max_tokens": opts.get("maxTokens", settings.ai_max_tokens),
-        "similarity_threshold": opts.get("similarityThreshold", settings.ai_similarity_threshold),
-        "candidate_limit": opts.get("candidateLimit", settings.ai_candidate_limit),
-        "context_chunk_limit": opts.get("contextChunkLimit", settings.ai_context_chunk_limit),
+        "model": opts.model or settings.groq_model,
+        "temperature": settings.ai_temperature if opts.temperature is None else opts.temperature,
+        "max_tokens": opts.maxTokens or settings.ai_max_tokens,
+        "similarity_threshold": settings.ai_similarity_threshold if opts.similarityThreshold is None else opts.similarityThreshold,
+        "candidate_limit": opts.candidateLimit or settings.ai_candidate_limit,
+        "context_chunk_limit": opts.contextChunkLimit or settings.ai_context_chunk_limit,
     }
 
     if req.stream:

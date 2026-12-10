@@ -5,7 +5,7 @@ import presenceService from './presence.services.js';
 import workspacePromptService from './rag/workspacePrompt.service.js';
 import { GROUP_PERMISSIONS } from '../constants/permissions.js';
 import { GROUP_ROLES } from '../constants/roles.js';
-import { AuthorizationError, ConflictError, NotFoundError } from '../utils/AppError.js';
+import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { validateGroupRole, validateNewGroup } from '../validators/group.validator.js';
 import eventBus from './eventBus.service.js';
@@ -86,7 +86,7 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 	}
 
 	async function configureAI({ groupId, actorId, aiConfiguration }) {
-		await requirePermission(groupId, actorId, 'MANAGE_MEMBERS');
+		await requirePermission(groupId, actorId, 'MANAGE_GROUP');
 		const template = await workspacePromptService.getOrCreateWorkspacePrompt(aiConfiguration, logger);
 		const group = await Group.findByIdAndUpdate(
 			groupId,
@@ -123,7 +123,11 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 
 	async function addMember({ groupId, actorId, userId, role = GROUP_ROLES.MEMBER }) {
 		validateGroupRole(role);
-		await requirePermission(groupId, actorId, 'MANAGE_MEMBERS');
+		if (role === GROUP_ROLES.OWNER) throw new ValidationError('Ownership cannot be assigned by adding a member');
+		const actorMembership = await requirePermission(groupId, actorId, 'MANAGE_MEMBERS');
+		if (role === GROUP_ROLES.ADMIN && actorMembership.role !== GROUP_ROLES.OWNER) {
+			throw new AuthorizationError('Only the group owner can assign the admin role');
+		}
 		const existing = await GroupMember.findOne({ group: groupId, user: userId });
 		if (existing && !existing.banned) throw new ConflictError('User is already a group member');
 		if (existing) {
@@ -196,6 +200,11 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 		return memberships.filter(({ group }) => group);
 	}
 
+	async function listMyGroupIds(userId) {
+		const memberships = await GroupMember.find({ user: userId, banned: false }).select('group').lean();
+		return memberships.map((m) => m.group.toString());
+	}
+
 	async function listPublicGroupsToBrowse({ userId, page = 1, limit = 30 }) {
 		const pageNum = Math.max(1, parseInt(page, 10) || 1);
 		const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 30));
@@ -232,7 +241,7 @@ export function createGroupService({ logger = defaultLogger } = {}) {
 		};
 	}
 
-	return { addMember, configureAI, createGroup, getAIConfiguration, getGroupSummary, joinGroup, leaveGroup, listMembers, listMyGroups, listPublicGroupsToBrowse, verifyMemberAccess };
+	return { addMember, configureAI, createGroup, getAIConfiguration, getGroupSummary, joinGroup, leaveGroup, listMembers, listMyGroupIds, listMyGroups, listPublicGroupsToBrowse, verifyMemberAccess };
 }
 
 const groupService = createGroupService();

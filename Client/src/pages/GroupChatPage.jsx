@@ -131,23 +131,8 @@ function GroupChatPage() {
       const targetUserId = payload.user?.id || payload.user?._id || payload.userId;
       if (!targetUserId) return;
 
+      // Only update members already listed; never append unknown users from presence events.
       setMembers((currentMembers) => {
-        const isMember = currentMembers.some(
-          (m) => (m.user?.id || m.user?._id || m.id || m._id) === targetUserId,
-        );
-
-        if (!isMember && payload.user) {
-          return [
-            ...currentMembers,
-            {
-              id: targetUserId,
-              role: 'MEMBER',
-              status: payload.status || 'online',
-              user: payload.user,
-            },
-          ];
-        }
-
         return currentMembers.map((m) => {
           const memberUserId = m.user?.id || m.user?._id || m.id || m._id;
           if (memberUserId === targetUserId) {

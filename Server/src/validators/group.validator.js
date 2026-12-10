@@ -1,4 +1,4 @@
-import { GROUP_ROLE_VALUES } from '../constants/roles.js';
+import { GROUP_ROLES, GROUP_ROLE_VALUES } from '../constants/roles.js';
 import { ValidationError } from '../utils/AppError.js';
 import { validateSocketObjectId } from './socket.validator.js';
 
@@ -32,6 +32,8 @@ export function validateGroupParams(params = {}) {
 }
 
 export function validateAddMemberInput({ userId, role } = {}) {
+	validateGroupRole(role);
+	if (role === GROUP_ROLES.OWNER) throw new ValidationError('Ownership cannot be assigned by adding a member');
 	return {
 		userId: validateSocketObjectId(userId, 'User ID'),
 		role,

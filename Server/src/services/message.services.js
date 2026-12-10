@@ -1,6 +1,7 @@
 import GroupMember from '../models/GroupMember.js';
 import Message from '../models/Message.js';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE } from '../constants/pagination.js';
+import { SYSTEM_MESSAGE_TYPE_VALUES } from '../constants/messageTypes.js';
 import { AuthorizationError, NotFoundError } from '../utils/AppError.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { validateMessageInput, validatePagination } from '../validators/message.validator.js';
@@ -16,31 +17,39 @@ export function createMessageService({ indexer, logger = defaultLogger } = {}) {
 		if (!membership) throw new AuthorizationError('You are not an active member of this group');
 	}
 
-	async function createMessage({ groupId, senderId, message = '', type = 'text', attachments = [], replyTo, mentions = [], aiMetadata }) {
-		if (type !== 'ai' && senderId) {
-			await requireMembership(groupId, senderId);
-		}
-		validateMessageInput({ message, type, attachments });
+	async function persistMessage({ groupId, senderId = null, message = '', type, attachments = [], replyTo, mentions = [], aiMetadata }) {
 		if (replyTo) {
 			const parent = await Message.exists({ _id: replyTo, group: groupId, deleted: false });
 			if (!parent) throw new NotFoundError('Reply target message');
 		}
-		const savedMessage = await Message.create({ group: groupId, sender: senderId || null, message: message.trim(), type, attachments, replyTo, mentions, aiMetadata });
-		if (senderId && type !== 'ai') {
-			const sender = await User.findById(senderId).select('name username').lean();
-			const payload = { groupId: groupId.toString(), senderId: senderId.toString(), senderName: sender?.name || sender?.username, messageId: savedMessage._id.toString() };
-			eventBus.publish('MESSAGE_SENT', payload);
-			for (const mention of savedMessage.mentions || []) {
-				const mentionedUserId = mention.user?.toString();
-				if (mentionedUserId && mentionedUserId !== senderId.toString()) eventBus.publish('MENTION_CREATED', { ...payload, mentionedUserId });
-			}
-		}
+		const savedMessage = await Message.create({ group: groupId, sender: senderId, message: message.trim(), type, attachments, replyTo, mentions, aiMetadata });
 		if (indexer?.indexMessage) {
 			void Promise.resolve(indexer.indexMessage(savedMessage)).catch((error) => {
 				logger.error('Message indexing dispatch failed', { error, messageId: savedMessage._id.toString() });
 			});
 		}
 		return savedMessage;
+	}
+
+	// Client-facing: always membership-checked, never carries aiMetadata.
+	async function createUserMessage({ groupId, senderId, message = '', type = 'text', attachments = [], replyTo, mentions = [] }) {
+		await requireMembership(groupId, senderId);
+		validateMessageInput({ message, type, attachments });
+		const savedMessage = await persistMessage({ groupId, senderId, message, type, attachments, replyTo, mentions });
+		const sender = await User.findById(senderId).select('name username').lean();
+		const payload = { groupId: groupId.toString(), senderId: senderId.toString(), senderName: sender?.name || sender?.username, messageId: savedMessage._id.toString() };
+		eventBus.publish('MESSAGE_SENT', payload);
+		for (const mention of savedMessage.mentions || []) {
+			const mentionedUserId = mention.user?.toString();
+			if (mentionedUserId && mentionedUserId !== senderId.toString()) eventBus.publish('MENTION_CREATED', { ...payload, mentionedUserId });
+		}
+		return savedMessage;
+	}
+
+	// Server-only (aiOrchestrator): ai/system messages, never reachable from client input.
+	async function createSystemMessage({ groupId, message = '', type = 'ai', aiMetadata }) {
+		validateMessageInput({ message, type }, SYSTEM_MESSAGE_TYPE_VALUES);
+		return persistMessage({ groupId, message, type, aiMetadata });
 	}
 
 	async function getRecentConversation({ groupId, limit = 15 }) {
@@ -80,7 +89,7 @@ export function createMessageService({ indexer, logger = defaultLogger } = {}) {
 		return message;
 	}
 
-	return { createMessage, getRecentConversation, listMessages, markMessageRead, requireMembership };
+	return { createSystemMessage, createUserMessage, getRecentConversation, listMessages, markMessageRead, requireMembership };
 }
 
 const messageService = createMessageService();

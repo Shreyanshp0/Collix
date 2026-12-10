@@ -2,7 +2,7 @@ import { Router } from 'express';
 import authenticate from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import { create as createMessage, list as listMessages, markRead as markMessageRead } from '../controllers/message.controller.js';
-import { validateGroupMessageParams, validateMessageInput, validateMessageReadParams, validatePagination } from '../validators/message.validator.js';
+import { validateGroupMessageParams, validateMessageReadParams, validateUserMessageBody, validatePagination } from '../validators/message.validator.js';
 
 const router = Router();
 
@@ -13,7 +13,7 @@ const router = Router();
 router.post(
 	'/groups/:groupId/messages',
 	authenticate,
-	validate({ body: validateMessageInput, params: validateGroupMessageParams }),
+	validate({ body: validateUserMessageBody, params: validateGroupMessageParams }),
 	createMessage
 );
 

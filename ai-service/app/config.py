@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     ai_candidate_limit: int = 10
     ai_context_chunk_limit: int = 4
     prompt_version: str = "v1.0"
+    allowed_models: str = ""
+
+    @property
+    def allowed_model_list(self) -> list[str]:
+        return [m.strip() for m in self.allowed_models.split(",") if m.strip()] or [self.groq_model]
 
 
 settings = Settings()

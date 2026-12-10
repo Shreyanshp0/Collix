@@ -1,12 +1,13 @@
 import axiosClient from './axiosClient';
 
 export const aiApi = {
-  ask: async ({ groupId, question, options = {} }) => {
+  ask: async ({ groupId, question, stream, requestId }) => {
     if (!groupId || !question) return null;
     const response = await axiosClient.post('/ai/ask', {
       groupId,
       question,
-      options,
+      stream,
+      requestId,
     });
     return response.data?.data || response.data;
   },

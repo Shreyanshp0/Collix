@@ -4,9 +4,9 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { created, paginated, success } from '../utils/response.js';
 
 const create = asyncHandler(async (req, res) => {
-	const { message, type, attachments, replyTo, mentions, aiMetadata } = req.body || {};
-	const savedMessage = await messageService.createMessage({
-		groupId: req.params.groupId, senderId: req.user._id, message, type, attachments, replyTo, mentions, aiMetadata,
+	const { message, type, attachments, replyTo, mentions } = req.body || {};
+	const savedMessage = await messageService.createUserMessage({
+		groupId: req.params.groupId, senderId: req.user._id, message, type, attachments, replyTo, mentions,
 	});
 	return created(res, { message: 'Message created successfully', data: { message: toMessageDto(savedMessage, { author: req.user }) } });
 });

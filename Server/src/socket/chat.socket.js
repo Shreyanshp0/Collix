@@ -2,7 +2,7 @@ import { toMessageDto } from '../mappers/message.mapper.js';
 import { toRealtimeUserDto } from '../mappers/user.mapper.js';
 import defaultLogger, { assertLogger } from '../utils/logger.js';
 import { registerSocketHandler, SOCKET_EVENTS } from '../utils/socket.utils.js';
-import { validateMessageInput } from '../validators/message.validator.js';
+import { validateAiClientOptions } from '../validators/ai.validator.js';
 import { validateSocketObjectId } from '../validators/socket.validator.js';
 import aiOrchestrator from '../services/rag/aiOrchestrator.service.js';
 
@@ -46,11 +46,9 @@ export function registerChatSocketHandlers({
 		return { groupId: roomId };
 	});
 
-	register(SOCKET_EVENTS.MESSAGE_SEND, async ({ groupId, message, type, attachments, replyTo, mentions, aiMetadata }) => {
+	register(SOCKET_EVENTS.MESSAGE_SEND, async ({ groupId, message, type, attachments, replyTo, mentions }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
-		validateMessageInput({ message, type, attachments });
-		await groupService.verifyMemberAccess({ groupId: roomId, userId });
-		const savedMessage = await messageService.createMessage({ groupId: roomId, senderId: userId, message, type, attachments, replyTo, mentions, aiMetadata });
+		const savedMessage = await messageService.createUserMessage({ groupId: roomId, senderId: userId, message, type, attachments, replyTo, mentions });
 		const payload = toMessageDto(savedMessage, { author: socket.user });
 		io.to(roomId).emit(SOCKET_EVENTS.MESSAGE_NEW, payload);
 		return { message: payload };
@@ -66,8 +64,9 @@ export function registerChatSocketHandlers({
 		return payload;
 	});
 
-	register(SOCKET_EVENTS.AI_ASK, async ({ groupId, question, stream = true, options = {} }) => {
+	register(SOCKET_EVENTS.AI_ASK, async ({ groupId, question, stream = true, requestId }) => {
 		const roomId = validateSocketObjectId(groupId, 'Group ID');
+		validateAiClientOptions({ stream, requestId });
 		await groupService.verifyMemberAccess({ groupId: roomId, userId });
 
 		void Promise.resolve(
@@ -75,7 +74,8 @@ export function registerChatSocketHandlers({
 				groupId: roomId,
 				question,
 				userId,
-				options: { stream, ...options },
+				stream,
+				requestId,
 				onEvent: ({ event, data }) => {
 					if (event === SOCKET_EVENTS.AI_THINKING || event === 'ai:thinking') {
 						io.to(roomId).emit(SOCKET_EVENTS.AI_THINKING, data);

@@ -56,7 +56,7 @@ export function createAiOrchestrator({
 } = {}) {
 	assertLogger(logger);
 
-	async function ask({ groupId, question, userId, options = {}, onEvent } = {}) {
+	async function ask({ groupId, question, userId, stream = false, requestId, onEvent } = {}) {
 		const startTime = Date.now();
 
 		function emitEvent(event, data) {
@@ -92,7 +92,7 @@ export function createAiOrchestrator({
 			question: question.trim(),
 			detectedResult: intentResult,
 			aiConfiguration: group?.aiConfiguration,
-			requestId: options.requestId,
+			requestId,
 		});
 
 		if (!authResult.allowed) {
@@ -116,13 +116,18 @@ export function createAiOrchestrator({
 			throw policyViolationErr;
 		}
 
-		const mergedOptions = {
-			...options,
-			maxTokens: authResult.maxTokens || options.maxTokens || AI_CONFIG.maxTokens,
+		// Built only from server config + the group's policy result; nothing here comes from the client.
+		const aiOptions = {
+			model: AI_CONFIG.model,
+			temperature: AI_CONFIG.temperature,
+			maxTokens: authResult.maxTokens || AI_CONFIG.maxTokens,
+			similarityThreshold: AI_CONFIG.retrieval.similarityThreshold,
+			candidateLimit: AI_CONFIG.retrieval.candidateLimit,
+			contextChunkLimit: AI_CONFIG.retrieval.contextChunkLimit,
 		};
 
 		try {
-			const recentLimit = mergedOptions.recentMessagesLimit || AI_CONFIG.retrieval.recentMessagesLimit;
+			const recentLimit = Math.min(AI_CONFIG.retrieval.recentMessagesLimit, 50);
 			const recentMessages = await messages.getRecentConversation({ groupId, limit: recentLimit });
 
 			const payload = {
@@ -135,8 +140,8 @@ export function createAiOrchestrator({
 					type: m.type,
 					message: m.message || '',
 				})),
-				stream: Boolean(mergedOptions.stream),
-				options: mergedOptions,
+				stream: Boolean(stream),
+				options: aiOptions,
 			};
 
 			const resp = await fetch(`${AI_SERVICE_URL}/ask`, {
@@ -174,8 +179,8 @@ export function createAiOrchestrator({
 
 			const aiMetadata = {
 				provider: aiResult.provider || 'groq',
-				model: aiResult.model || mergedOptions.model || AI_CONFIG.model,
-				displayName: mergedOptions.assistantName || AI_CONFIG.identity.displayName || 'Collix AI',
+				model: aiResult.model || aiOptions.model,
+				displayName: AI_CONFIG.identity.displayName,
 				promptVersion: aiResult.promptVersion || AI_CONFIG.promptVersion,
 				confidence,
 				citations: sources,
@@ -190,9 +195,8 @@ export function createAiOrchestrator({
 				usage: aiResult.usage || {},
 			};
 
-			const savedMessage = await messages.createMessage({
+			const savedMessage = await messages.createSystemMessage({
 				groupId,
-				senderId: null,
 				message: answerText,
 				type: 'ai',
 				aiMetadata,

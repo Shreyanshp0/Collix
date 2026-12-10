@@ -86,7 +86,7 @@ const messageSchema = new Schema(
 		deletedAt: { type: Date, default: null },
 		aiMetadata: { type: aiMetadataSchema, default: undefined },
 	},
-	{ timestamps: true, strict: false, toJSON: { virtuals: true }, toObject: { virtuals: true } }
+	{ timestamps: true, strict: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
 
 messageSchema.index({ group: 1, createdAt: -1 });
