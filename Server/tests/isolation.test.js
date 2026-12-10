@@ -363,3 +363,13 @@ describe('signup, password change and logout', () => {
 		A.employeeToken = relogin.body.data.token;
 	});
 });
+
+test('group DTO ids are hex strings, never serialized Buffers', async () => {
+	const res = await request(app).get('/api/v1/groups').set(auth(A.ownerToken));
+	for (const group of res.body.data.groups) {
+		for (const key of ['id', 'ownerId', 'departmentId']) {
+			if (group[key] !== null) assert.match(String(group[key]), /^[0-9a-f]{24}$/, `${key}: ${JSON.stringify(group[key])}`);
+		}
+	}
+	assert.ok(res.body.data.groups.some((g) => g.departmentId), 'at least one department group (#General) is checked');
+});

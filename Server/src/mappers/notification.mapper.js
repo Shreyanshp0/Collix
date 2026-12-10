@@ -2,6 +2,8 @@ import { toUserDto } from './user.mapper.js';
 import { toGroupDto } from './group.mapper.js';
 
 function getId(value) {
+	// A raw ObjectId's .id is its 12-byte Buffer, so convert ObjectIds before trying .id.
+	if (typeof value?.toHexString === 'function') return value.toHexString();
 	return value?.id || value?._id?.toString?.() || value?._id || value?.toString?.();
 }
 
